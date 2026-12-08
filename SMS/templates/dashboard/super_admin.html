@@ -54,7 +54,7 @@
         <div class="card sms-stat-card p-3">
             <div class="text-muted small">Fees Collected</div>
             <div class="fs-5 fw-semibold">
-                {% if financial_summary %}Ksh {{ financial_summary.total_collected|default:"0" }}{% else %}—{% endif %}
+                {% if financial_summary %}{{  financial_summary.total_collected|default:"0" |ksh }}{% else %}—{% endif %}
             </div>
         </div>
     </div>
@@ -62,7 +62,7 @@
         <div class="card sms-stat-card p-3">
             <div class="text-muted small">Outstanding Fees</div>
             <div class="fs-5 fw-semibold {% if financial_summary.outstanding_balance %}text-danger{% endif %}">
-                {% if financial_summary %}Ksh {{ financial_summary.outstanding_balance|default:"0" }}{% else %}—{% endif %}
+                {% if financial_summary %}{{  financial_summary.outstanding_balance|default:"0" |ksh }}{% else %}—{% endif %}
             </div>
         </div>
     </div>
@@ -116,7 +116,8 @@
     const schools = JSON.parse(document.getElementById('school-chart-data').textContent);
     const labels = schools.map(x=>x.name);
     new Chart(document.getElementById('schoolPopulationChart'), {type:'bar', data:{labels:labels, datasets:[{label:'Students',data:schools.map(x=>x.students),backgroundColor:schools.map(x=>x.primary_color)},{label:'Staff',data:schools.map(x=>x.staff),backgroundColor:schools.map(x=>x.secondary_color)},{label:'Classes',data:schools.map(x=>x.classes),backgroundColor:schools.map(x=>x.primary_color)}]}, options:{responsive:true, maintainAspectRatio:false, scales:{y:{beginAtZero:true,ticks:{precision:0}}}}});
-    new Chart(document.getElementById('schoolFinanceChart'), {type:'bar', data:{labels:labels, datasets:[{label:'Collected',data:schools.map(x=>x.collected),backgroundColor:schools.map(x=>x.primary_color)},{label:'Outstanding',data:schools.map(x=>x.outstanding),backgroundColor:schools.map(x=>x.secondary_color)}]}, options:{responsive:true, maintainAspectRatio:false, scales:{y:{beginAtZero:true}}}});
+    const formatKsh = value => 'Ksh. ' + Number(value).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+    new Chart(document.getElementById('schoolFinanceChart'), {type:'bar', data:{labels:labels, datasets:[{label:'Collected',data:schools.map(x=>x.collected),backgroundColor:schools.map(x=>x.primary_color)},{label:'Outstanding',data:schools.map(x=>x.outstanding),backgroundColor:schools.map(x=>x.secondary_color)}]}, options:{responsive:true, maintainAspectRatio:false, scales:{y:{beginAtZero:true,ticks:{callback:value=>formatKsh(value)}}},plugins:{tooltip:{callbacks:{label:context=>context.dataset.label+': '+formatKsh(context.raw)}}}}});
     new Chart(document.getElementById('schoolAttendanceChart'), {type:'bar', data:{labels:labels, datasets:[{label:'Attendance %',data:schools.map(x=>x.attendance),backgroundColor:schools.map(x=>x.primary_color)}]}, options:{responsive:true, maintainAspectRatio:false, scales:{y:{beginAtZero:true,max:100}} , plugins:{legend:{display:false}}}});
 }());
 </script>

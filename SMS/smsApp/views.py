@@ -582,9 +582,9 @@ class GlobalSearchView(LoginRequiredMixin, View):
                 url=student_url)
             if role not in {User.Role.TEACHER, User.Role.CLASS_TEACHER}:
                 add(invoices, kind="Invoice", title=lambda obj: obj.invoice_number,
-                    detail=lambda obj: f"{obj.student.admission_number} · Ksh {obj.total_amount}", url=invoice_url)
+                    detail=lambda obj: f"{obj.student.admission_number} · Ksh. {obj.total_amount:,.2f}", url=invoice_url)
                 add(payment_qs, kind="Payment", title=lambda obj: obj.payment_number,
-                    detail=lambda obj: f"Ksh {obj.amount} · {obj.get_status_display()}", url=payment_url)
+                    detail=lambda obj: f"Ksh. {obj.amount:,.2f} · {obj.get_status_display()}", url=payment_url)
 
         return render(request, self.template_name, {
             "query": query, "results": results[:40], "result_count": len(results),

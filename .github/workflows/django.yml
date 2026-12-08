@@ -32,3 +32,7 @@ jobs:
           SECRET_KEY: "django-insecure-ci-test-key-change-me"
         run: |
           python SMS/manage.py test
+
+
+
+          

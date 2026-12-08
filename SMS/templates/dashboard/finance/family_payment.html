@@ -16,9 +16,9 @@
             <div class="text-muted small">{{ family.guardian.phone_number }}{% if family.guardian.email %} &middot; {{ family.guardian.email }}{% endif %}</div>
         </div>
         <div class="text-end small">
-            <div>Billed: <strong>Ksh {{ family.total_billed }}</strong></div>
-            <div>Paid: <strong>Ksh {{ family.total_paid }}</strong></div>
-            <div>Balance: <strong class="{% if family.outstanding_balance < 0 %}text-danger{% else %}text-success{% endif %}">Ksh {{ family.outstanding_balance_display }}</strong></div>
+            <div>Billed: <strong>{{  family.total_billed |ksh }}</strong></div>
+            <div>Paid: <strong>{{  family.total_paid |ksh }}</strong></div>
+            <div>Balance: <strong class="{% if family.outstanding_balance < 0 %}text-danger{% else %}text-success{% endif %}">{{  family.outstanding_balance_display |ksh }}</strong></div>
         </div>
     </div>
 
@@ -27,16 +27,16 @@
         <div class="border rounded p-3 mb-2">
             <div class="d-flex justify-content-between flex-wrap gap-2">
                 <div><strong>{{ payment.payment_number }}</strong> · {{ payment.payment_date|date:"d M Y, H:i" }} · {{ payment.get_payment_method_display }}<div class="small text-muted">{{ payment.payer_name|default:"Payer not specified" }}{% if payment.gateway_reference %} · Ref: {{ payment.gateway_reference }}{% endif %}</div></div>
-                <div class="text-end"><strong>Ksh {{ payment.amount|floatformat:2 }}</strong><div class="small">{{ payment.get_status_display }}</div></div>
+                <div class="text-end"><strong>{{  payment.amount|floatformat:2 |ksh }}</strong><div class="small">{{ payment.get_status_display }}</div></div>
             </div>
-            {% for allocation in payment.allocations.all %}<div class="small text-muted">{{ allocation.invoice.student.user.get_full_name|default:allocation.invoice.student.user.username }} · {{ allocation.invoice.invoice_number }}: Ksh {{ allocation.amount|floatformat:2 }}</div>{% endfor %}
+            {% for allocation in payment.allocations.all %}<div class="small text-muted">{{ allocation.invoice.student.user.get_full_name|default:allocation.invoice.student.user.username }} · {{ allocation.invoice.invoice_number }}: {{  allocation.amount|floatformat:2 |ksh }}</div>{% endfor %}
             {% if can_edit_family_payments %}
                 <details class="mt-2">
                     <summary class="small fw-semibold">Edit payment amounts</summary>
                     {% if payment.status == "COMPLETED" and not payment.refunds.all %}
                     <form method="post" class="row g-2 mt-2">
                         {% csrf_token %}<input type="hidden" name="action" value="update_payment"><input type="hidden" name="guardian_id" value="{{ family.guardian.pk }}"><input type="hidden" name="payment_id" value="{{ payment.pk }}">
-                        <div class="col-sm-3"><label class="form-label small">Total paid</label><input name="amount" type="number" step="0.01" min="0.01" value="{{ payment.amount }}" class="form-control" required></div>
+                        <div class="col-sm-3"><label class="form-label small">Total paid</label><div class="input-group"><span class="input-group-text">Ksh.</span><input name="amount" type="number" step="0.01" min="0.01" value="{{ payment.amount }}" class="form-control" required></div></div>
                         <div class="col-sm-3"><label class="form-label small">Payment date</label><input name="payment_date" type="datetime-local" value="{{ payment.payment_date|date:'Y-m-d\\TH:i' }}" class="form-control" required></div>
                         <div class="col-sm-3"><label class="form-label small">Payer</label><input name="payer_name" value="{{ payment.payer_name }}" class="form-control"></div>
                         <div class="col-sm-3"><label class="form-label small">Method</label><select name="payment_method" class="form-select">{% for value,label in payment_methods %}<option value="{{ value }}" {% if payment.payment_method == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
@@ -44,7 +44,7 @@
                         <div class="col-sm-8"><label class="form-label small">Notes</label><input name="notes" value="{{ payment.notes }}" class="form-control"></div>
                         <div class="col-12"><div class="small fw-semibold mb-1">Allocate the corrected total to invoices (allocations must add up to total paid)</div>
                             <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Child / Invoice</th><th>Allocated amount</th></tr></thead><tbody>
-                                {% for row in payment.edit_allocation_rows %}<tr><td>{{ row.invoice.student.user.get_full_name|default:row.invoice.student.user.username }} · {{ row.invoice.invoice_number }}<input type="hidden" name="invoice_id" value="{{ row.invoice.pk }}"></td><td><input name="edit_allocation_{{ row.invoice.pk }}" type="number" step="0.01" min="0" value="{{ row.amount }}" class="form-control" placeholder="0.00"></td></tr>{% endfor %}
+                                {% for row in payment.edit_allocation_rows %}<tr><td>{{ row.invoice.student.user.get_full_name|default:row.invoice.student.user.username }} · {{ row.invoice.invoice_number }}<input type="hidden" name="invoice_id" value="{{ row.invoice.pk }}"></td><td><div class="input-group"><span class="input-group-text">Ksh.</span><input name="edit_allocation_{{ row.invoice.pk }}" type="number" step="0.01" min="0" value="{{ row.amount }}" class="form-control" placeholder="0.00"></div></td></tr>{% endfor %}
                             </tbody></table></div>
                         </div>
                         <div class="col-12"><button class="btn btn-sm btn-primary" type="submit">Save payment correction</button></div>
@@ -64,9 +64,9 @@
                 <tr>
                     <td>{{ row.student.user.get_full_name|default:row.student.user.username }}</td>
                     <td>{{ row.student.admission_number }}</td>
-                    <td>Ksh {{ row.total_billed }}</td>
-                    <td>Ksh {{ row.total_paid }}</td>
-                    <td class="{% if row.outstanding_balance < 0 %}text-danger{% else %}text-success{% endif %}">Ksh {{ row.outstanding_balance_display }}</td>
+                    <td>{{  row.total_billed |ksh }}</td>
+                    <td>{{  row.total_paid |ksh }}</td>
+                    <td class="{% if row.outstanding_balance < 0 %}text-danger{% else %}text-success{% endif %}">{{  row.outstanding_balance_display |ksh }}</td>
                 </tr>
             {% empty %}
                 <tr><td colspan="5" class="text-muted">No children are linked to this family.</td></tr>
@@ -94,7 +94,7 @@
                 {% for invoice in family.invoices %}
                     <tr>
                         <td>{{ invoice.student.user.get_full_name|default:invoice.student.user.username }} &middot; {{ invoice.invoice_number }}</td>
-                        <td>Ksh {{ invoice.total_amount }}</td>
+                        <td>{{  invoice.total_amount |ksh }}</td>
                         <td>
                             <input type="hidden" name="invoice_id" value="{{ invoice.pk }}">
                             <input name="allocation_{{ invoice.pk }}" type="number" step="0.01" min="0" class="form-control" placeholder="0.00">

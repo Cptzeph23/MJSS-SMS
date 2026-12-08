@@ -135,7 +135,8 @@
     new Chart(document.getElementById('assessmentWorkflowChart'), {type:'bar', data:{labels:assessments.map(x=>x.label), datasets:[{label:'Assessments', data:assessments.map(x=>x.count), backgroundColor:schoolSecondary}]}, options:{indexAxis:'y', responsive:true, maintainAspectRatio:false, scales:{x:{beginAtZero:true, ticks:{precision:0}}}, plugins:{legend:{display:false}}}});
     {% if request.user.role == "MANAGER" %}
     const fees = JSON.parse(document.getElementById('academic-fees-data').textContent);
-    new Chart(document.getElementById('classFeesChart'), {type:'bar', data:{labels:fees.map(x=>x.name), datasets:[{label:'Total billed (Ksh)',data:fees.map(x=>x.total_billed),backgroundColor:fees.map((_,i)=>feePrimaryPalette[i%feePrimaryPalette.length])},{label:'Total paid (Ksh)',data:fees.map(x=>x.total_paid),backgroundColor:fees.map((_,i)=>feeSecondaryPalette[i%feeSecondaryPalette.length])}]}, options:{responsive:true,maintainAspectRatio:false,scales:{y:{beginAtZero:true}},plugins:{legend:{position:'bottom'}}}});
+    const formatKsh = value => 'Ksh. ' + Number(value).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+    new Chart(document.getElementById('classFeesChart'), {type:'bar', data:{labels:fees.map(x=>x.name), datasets:[{label:'Total billed',data:fees.map(x=>x.total_billed),backgroundColor:fees.map((_,i)=>feePrimaryPalette[i%feePrimaryPalette.length])},{label:'Total paid',data:fees.map(x=>x.total_paid),backgroundColor:fees.map((_,i)=>feeSecondaryPalette[i%feeSecondaryPalette.length])}]}, options:{responsive:true,maintainAspectRatio:false,scales:{y:{beginAtZero:true,ticks:{callback:value=>formatKsh(value)}}},plugins:{legend:{position:'bottom'},tooltip:{callbacks:{label:context=>context.dataset.label+': '+formatKsh(context.raw)}}}}});
     {% endif %}
 }());
 </script>
