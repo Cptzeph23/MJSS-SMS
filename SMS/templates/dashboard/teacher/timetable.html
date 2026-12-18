@@ -21,7 +21,7 @@
                 <tr>
                     <th class="text-start text-nowrap {% if row.period.is_break %}table-warning{% endif %}">
                         {{ row.period.name }}<div class="small fw-normal text-muted">{{ row.period.start_time|time:"g:i A" }}–{{ row.period.end_time|time:"g:i A" }}</div>
-                        {% if row.period.is_break %}<span class="badge text-bg-warning">Break</span>{% endif %}
+                        {% if row.period.is_break %}<span class="badge text-bg-warning">{{ row.period.name }}</span>{% endif %}
                     </th>
                     {% for cell in row.cells %}
                         <td class="{% if row.period.is_break %}table-warning{% endif %}" style="min-width:105px;min-height:54px">

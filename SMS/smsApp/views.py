@@ -3,6 +3,7 @@ import csv
 import io
 import datetime
 from decimal import Decimal, InvalidOperation
+from urllib.parse import urlencode
 
 from django.contrib.auth import logout as auth_logout, update_session_auth_hash
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -141,6 +142,7 @@ from .services import (
     build_parent_academic_history,
     build_student_financial_history,
     create_assessments_for_structure,
+    create_timetable_slot,
     record_staff_attendance,
     send_notification,
     register_student,
@@ -1966,7 +1968,8 @@ class TeacherTimetableView(TeacherRequiredMixin, TemplateView):
         if current_term:
             slots = slots.filter(term=current_term)
         slots = slots.select_related(
-            "period", "class_group", "room", "teaching_assignment__class_subject__subject"
+            "period", "class_group__curriculum", "room",
+            "teaching_assignment__class_subject__subject",
         ).order_by("day_of_week", "period__order")
         days = list(TimetableSlot.DayOfWeek.choices)
         periods = list(Period.objects.filter(school=staff.school).order_by("order", "start_time"))
@@ -4007,19 +4010,31 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
 
     def get(self, request):
         school = self.get_school(request)
-        periods = Period.objects.filter(school=school).order_by("order") if school else Period.objects.none()
+        curricula = Curriculum.objects.filter(school=school, is_active=True).order_by("name") if school else Curriculum.objects.none()
+        curriculum_id = request.GET.get("curriculum_id", "").strip()
+        selected_curriculum = curricula.filter(pk=curriculum_id).first() if curriculum_id.isdigit() else curricula.first()
+        periods = Period.objects.filter(school=school).annotate(
+            slot_count=Count("timetable_slots"),
+        ).order_by("order") if school else Period.objects.none()
         assignments = TeachingAssignment.objects.filter(
             class_subject__class_group__school=school, is_active=True
         ).select_related("teacher__user", "class_subject__class_group", "class_subject__subject", "term") if school else TeachingAssignment.objects.none()
+        if selected_curriculum:
+            assignments = assignments.filter(class_subject__class_group__curriculum=selected_curriculum)
+            curriculum_id = str(selected_curriculum.pk)
+        else:
+            curriculum_id = ""
         if request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}:
             assignments = assignments.filter(teacher__user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
         slots = TimetableSlot.objects.filter(
             term__academic_year__school=school
-        ).select_related("period", "class_group", "teacher__user", "teaching_assignment__class_subject__subject", "term") if school else TimetableSlot.objects.none()
+        ).select_related("period", "class_group__curriculum", "teacher__user", "teaching_assignment__class_subject__subject", "term") if school else TimetableSlot.objects.none()
         rooms = Room.objects.filter(school=school, is_active=True) if school else Room.objects.none()
         return render(request, self.template_name, {
             "school": school, "periods": periods, "assignments": assignments,
             "slots": slots, "rooms": rooms, "day_choices": TimetableSlot.DayOfWeek.choices,
+            "curricula": curricula, "selected_curriculum": selected_curriculum,
+            "selected_curriculum_id": curriculum_id,
             "active": self.active_nav,
         })
 
@@ -4028,6 +4043,8 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
         action = request.POST.get("action")
         try:
             if action == "generate_periods":
+                if TimetableSlot.objects.filter(term__academic_year__school=school).exists():
+                    raise ValueError("Remove or reschedule existing lessons before regenerating the shared school timetable.")
                 start = datetime.time.fromisoformat(request.POST.get("start_time"))
                 end = datetime.time.fromisoformat(request.POST.get("end_time"))
                 lesson_minutes = int(request.POST.get("lesson_minutes"))
@@ -4059,6 +4076,29 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
                             defaults={"start_time": cursor.time(), "end_time": break_end.time(), "order": order, "is_break": True},
                         )
                         breaks += 1; order += 1; cursor = break_end
+            elif action == "add_period":
+                name = request.POST.get("name", "").strip()
+                start = datetime.time.fromisoformat(request.POST.get("start_time"))
+                end = datetime.time.fromisoformat(request.POST.get("end_time"))
+                if not name or end <= start:
+                    raise ValueError("Enter a period name and an end time after its start time.")
+                if Period.objects.filter(school=school).filter(
+                    start_time__lt=end, end_time__gt=start,
+                ).exists():
+                    raise ValueError("This period overlaps another schoolwide period. Periods are shared across curricula.")
+                Period.objects.create(
+                    school=school, name=name, start_time=start, end_time=end,
+                    order=0, is_break=request.POST.get("is_break") == "on",
+                )
+                ordered_periods = list(Period.objects.filter(school=school).order_by("start_time", "end_time", "pk"))
+                for index, scheduled_period in enumerate(ordered_periods, start=1):
+                    scheduled_period.order = index
+                Period.objects.bulk_update(ordered_periods, ["order"])
+            elif action == "delete_period":
+                period = get_object_or_404(Period, pk=request.POST.get("period_id"), school=school)
+                if period.timetable_slots.exists():
+                    raise ValueError("This period has scheduled lessons. Remove or reschedule them before deleting it.")
+                period.delete()
             elif action == "add_slot":
                 assignment_queryset = TeachingAssignment.objects.filter(
                     class_subject__class_group__school=school, is_active=True,
@@ -4068,11 +4108,17 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
                         teacher__user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER],
                     )
                 assignment = get_object_or_404(assignment_queryset, pk=request.POST.get("assignment_id"))
+                curriculum_id = request.POST.get("curriculum_id", "").strip()
+                if not curriculum_id or str(assignment.class_subject.class_group.curriculum_id) != curriculum_id:
+                    raise ValueError("Select the curriculum that owns this class assignment.")
                 period = get_object_or_404(Period, pk=request.POST.get("period_id"), school=school, is_break=False)
                 room = Room.objects.filter(pk=request.POST.get("room_id"), school=school).first() if request.POST.get("room_id") else None
-                TimetableSlot.objects.create(
+                if request.POST.get("room_id") and room is None:
+                    raise ValueError("Select a room belonging to this school.")
+                create_timetable_slot(
                     teaching_assignment=assignment, period=period, room=room,
                     day_of_week=request.POST.get("day_of_week"),
+                    created_by=request.user, request=request,
                 )
             else:
                 raise ValueError("Unsupported timetable action.")
@@ -4080,7 +4126,11 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
             return HttpResponseForbidden("Timetable clash: that teacher or class already has this day and period.")
         except (ValueError, TypeError) as exc:
             return HttpResponseForbidden(str(exc))
-        return redirect("dashboard:principal_timetable")
+        redirect_url = reverse("dashboard:principal_timetable")
+        curriculum_id = request.POST.get("curriculum_id", "")
+        if curriculum_id.isdigit() and Curriculum.objects.filter(pk=curriculum_id, school=school).exists():
+            redirect_url += "?" + urlencode({"curriculum_id": curriculum_id})
+        return redirect(redirect_url)
 
 
 class AcademicAdminStudentDetailView(AcademicAdminRequiredMixin, View):

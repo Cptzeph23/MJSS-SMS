@@ -23,6 +23,7 @@ from .models import (
     AssignmentSubmission,
     AttendanceRecord,
     AuditLog,
+    Class,
     ClassSubject,
     GradeBand,
     LoginHistory,
@@ -32,6 +33,7 @@ from .models import (
     ReportTemplate,
     ResultAmendmentRequest,
     Staff,
+    Room,
     Student,
     Term,
     Transcript,
@@ -2405,12 +2407,14 @@ def pay_library_fine(
 # Phase 14 — Timetable Module (spec §21)
 # =============================================================================
 
+@transaction.atomic
 def create_timetable_slot(
     *,
     teaching_assignment,
     day_of_week: str,
     period,
     room=None,
+    created_by: User | None = None,
     request: HttpRequest | None = None,
 ):
     """Spec §21 'Prevent scheduling conflicts where possible. Detect:
@@ -2428,25 +2432,53 @@ def create_timetable_slot(
     teacher = teaching_assignment.teacher
     class_group = teaching_assignment.class_subject.class_group
 
+    if day_of_week not in TimetableSlot.DayOfWeek.values:
+        raise ValueError("Choose a valid school day.")
+    if teacher.school_id != class_group.school_id or term.academic_year.school_id != class_group.school_id:
+        raise ValueError("The teacher, class, and term must belong to the same school.")
+    if period.school_id != class_group.school_id:
+        raise ValueError("The selected period must belong to the class's school.")
+    if period.is_break:
+        raise ValueError("Lessons cannot be assigned during a break or school activity.")
+    if room is not None and room.school_id != class_group.school_id:
+        raise ValueError("The selected room must belong to the class's school.")
+
+    # Serialize competing writes on the shared resources so concurrent
+    # requests cannot both pass the overlap checks for different periods.
+    list(Staff.objects.select_for_update().filter(pk=teacher.pk))
+    list(Class.objects.select_for_update().filter(pk=class_group.pk))
+    if room is not None:
+        list(Room.objects.select_for_update().filter(pk=room.pk))
+
+    overlapping_periods = {
+        "period__start_time__lt": period.end_time,
+        "period__end_time__gt": period.start_time,
+    }
+
     if TimetableSlot.objects.filter(
-        teacher=teacher, term=term, day_of_week=day_of_week, period=period
+        teacher=teacher, term=term, day_of_week=day_of_week,
+        **overlapping_periods,
     ).exists():
         raise ValueError(
             f"{teacher} already has a lesson scheduled on "
-            f"{day_of_week} during {period}."
+            f"{day_of_week} during {period.start_time}-{period.end_time}; "
+            "the requested time overlaps an existing slot."
         )
 
     if room is not None and TimetableSlot.objects.filter(
-        room=room, term=term, day_of_week=day_of_week, period=period
+        room=room, term=term, day_of_week=day_of_week,
+        **overlapping_periods,
     ).exists():
-        raise ValueError(f"{room} is already booked on {day_of_week} during {period}.")
+        raise ValueError(f"{room} is already booked on {day_of_week} during an overlapping time.")
 
     if TimetableSlot.objects.filter(
-        class_group=class_group, term=term, day_of_week=day_of_week, period=period
+        class_group=class_group, term=term, day_of_week=day_of_week,
+        **overlapping_periods,
     ).exists():
         raise ValueError(
             f"{class_group} already has a lesson scheduled on "
-            f"{day_of_week} during {period}."
+            f"{day_of_week} during {period.start_time}-{period.end_time}; "
+            "the requested time overlaps an existing slot."
         )
 
     slot = TimetableSlot.objects.create(
@@ -2455,7 +2487,7 @@ def create_timetable_slot(
     )
 
     log_audit(
-        actor=teacher.user, action=AuditLog.Action.CREATE, request=request,
+        actor=created_by or teacher.user, action=AuditLog.Action.CREATE, request=request,
         target_model="TimetableSlot", target_object_id=slot.pk,
         description=f"Scheduled {slot}",
     )
