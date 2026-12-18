@@ -22,10 +22,11 @@
         <div class="col-md-2"><input type="text" name="admission_number" class="form-control" placeholder="Admission #" required></div>
         <div class="col-md-2"><input type="date" name="admission_date" class="form-control" required></div>
         <div class="col-md-3"><label class="form-label small mb-1" for="student-photo">Passport photo</label><input id="student-photo" type="file" name="photo" class="form-control" accept="image/jpeg,image/png,image/webp,image/gif"></div>
+        <div class="col-md-3"><select id="student-curriculum" name="curriculum_id" class="form-select"><option value="">Curriculum (if class assigned)</option>{% for curriculum in curricula %}<option value="{{ curriculum.pk }}">{{ curriculum.name }}</option>{% endfor %}</select></div>
         <div class="col-md-3">
-            <select name="current_class_id" class="form-select">
+            <select id="student-current-class" name="current_class_id" class="form-select">
                 <option value="">Class</option>
-                {% for c in classes %}<option value="{{ c.pk }}">{{ c.name }}</option>{% endfor %}
+                {% for c in classes %}<option value="{{ c.pk }}" data-curriculum-id="{{ c.curriculum_id|default_if_none:'' }}">{{ c.display_name }}</option>{% endfor %}
             </select>
         </div>
         <div class="col-md-3"><div class="input-group"><input type="password" name="password" class="form-control" placeholder="Temporary password (optional)"><button class="btn btn-outline-secondary" type="button" data-toggle-password aria-label="Show password"><i class="bi bi-eye"></i></button></div></div>
@@ -38,17 +39,17 @@
     </form>
 </div>{% endif %}
 
-{% if request.user.role != "DEPUTY_PRINCIPAL" %}<div class="card sms-stat-card p-3 mb-4"><div class="text-muted small mb-2">Import existing students</div><p class="small text-muted mb-2">Upload an XLSX, CSV, or text-based PDF. Required columns: <code>username</code>, <code>admission_number</code>, <code>admission_date</code> (YYYY-MM-DD), <code>gender</code> (<code>F</code>, <code>M</code>, or <code>O</code>), and <code>class_name</code>. Optional family columns: <code>parent_phone</code>, <code>parent_first_name</code>, <code>parent_last_name</code>, and <code>parent_relationship</code>.</p><form method="post" action="{% url 'dashboard:academic_admin_student_import' %}" enctype="multipart/form-data" class="row g-2 align-items-center">{% csrf_token %}<div class="col-md-7"><input type="file" name="student_file" class="form-control" accept=".xlsx,.csv,.pdf" required></div><div class="col-md-3"><button class="btn btn-outline-primary w-100">Import students</button></div><div class="col-md-2"><a class="btn btn-outline-secondary w-100" href="{% url 'dashboard:academic_admin_student_import_template' %}">Download template</a></div></form></div>{% endif %}
+{% if request.user.role != "DEPUTY_PRINCIPAL" %}<div class="card sms-stat-card p-3 mb-4"><div class="text-muted small mb-2">Import existing students</div><p class="small text-muted mb-2">Upload an XLSX, CSV, or text-based PDF. Include <code>curriculum_code</code> (for example CBE, IGCSE, or 844) and <code>class_name</code> so students are placed correctly. The curriculum code is needed when class names are ambiguous. Other required columns: <code>username</code>, <code>admission_number</code>, <code>admission_date</code> (YYYY-MM-DD), and <code>gender</code> (F/M/O). Optional family columns: <code>parent_phone</code>, <code>parent_first_name</code>, <code>parent_last_name</code>, and <code>parent_relationship</code>.</p><form method="post" action="{% url 'dashboard:academic_admin_student_import' %}" enctype="multipart/form-data" class="row g-2 align-items-center">{% csrf_token %}<div class="col-md-7"><input type="file" name="student_file" class="form-control" accept=".xlsx,.csv,.pdf" required></div><div class="col-md-3"><button class="btn btn-outline-primary w-100">Import students</button></div><div class="col-md-2"><a class="btn btn-outline-secondary w-100" href="{% url 'dashboard:academic_admin_student_import_template' %}">Download template</a></div></form></div>{% endif %}
 
 <div class="d-flex flex-wrap gap-2 align-items-center mb-3" aria-label="Filter students by class">
-    <a class="btn btn-sm {% if not selected_class_id %}btn-primary{% else %}btn-outline-primary{% endif %}" href="?{% if search %}q={{ search|urlencode }}&amp;{% endif %}page_size={{ page_size }}">All grades</a>
-    {% for class_group in classes %}
-        <a class="btn btn-sm {% if selected_class_id == class_group.pk|stringformat:'s' %}btn-primary{% else %}btn-outline-primary{% endif %}" href="?class_id={{ class_group.pk }}{% if search %}&amp;q={{ search|urlencode }}{% endif %}&amp;page_size={{ page_size }}">{{ class_group.name }}</a>
-    {% endfor %}
+    <a class="btn btn-sm {% if not selected_curriculum_id %}btn-primary{% else %}btn-outline-primary{% endif %}" href="?{% if search %}q={{ search|urlencode }}&amp;{% endif %}page_size={{ page_size }}">All curricula</a>
+    {% for curriculum in curricula %}<a class="btn btn-sm {% if selected_curriculum_id == curriculum.pk|stringformat:'s' %}btn-primary{% else %}btn-outline-primary{% endif %}" href="?curriculum_id={{ curriculum.pk }}{% if search %}&amp;q={{ search|urlencode }}{% endif %}&amp;page_size={{ page_size }}">{{ curriculum.name }}</a>{% endfor %}
+    {% for class_group in classes %}<a class="btn btn-sm {% if selected_class_id == class_group.pk|stringformat:'s' %}btn-primary{% else %}btn-outline-primary{% endif %}" href="?class_id={{ class_group.pk }}&amp;curriculum_id={{ class_group.curriculum_id }}{% if search %}&amp;q={{ search|urlencode }}{% endif %}&amp;page_size={{ page_size }}">{{ class_group.display_name }}</a>{% endfor %}
 </div>
 
 <form method="get" class="row g-2 align-items-end mb-3">
     {% if selected_class_id %}<input type="hidden" name="class_id" value="{{ selected_class_id }}">{% endif %}
+    {% if selected_curriculum_id %}<input type="hidden" name="curriculum_id" value="{{ selected_curriculum_id }}">{% endif %}
     <div class="col-md-5"><label class="form-label" for="student-search">Search</label><input id="student-search" type="text" name="q" class="form-control" placeholder="Admission number or student name" value="{{ search }}"></div>
     <div class="col-auto"><label class="form-label" for="page-size">Rows per page</label><select id="page-size" name="page_size" class="form-select" onchange="this.form.submit()"><option value="25" {% if page_size == 25 %}selected{% endif %}>25</option><option value="50" {% if page_size == 50 %}selected{% endif %}>50</option><option value="200" {% if page_size == 200 %}selected{% endif %}>200</option></select></div>
     <div class="col-auto"><button class="btn btn-outline-primary">Search</button></div>
@@ -72,4 +73,21 @@
 </section>
 {% empty %}<div class="card sms-stat-card p-3 text-muted">No students found for this grade/filter.</div>{% endfor %}
 {% include "includes/_pagination.html" %}
+<script>
+(() => {
+    const curriculum = document.getElementById('student-curriculum');
+    const classSelect = document.getElementById('student-current-class');
+    if (!curriculum || !classSelect) return;
+    const filterClasses = () => {
+        const selected = curriculum.value;
+        for (const option of classSelect.options) {
+            if (!option.value) continue;
+            option.hidden = Boolean(selected && option.dataset.curriculumId !== selected);
+            if (option.hidden && option.selected) classSelect.value = '';
+        }
+    };
+    curriculum.addEventListener('change', filterClasses);
+    filterClasses();
+})();
+</script>
 {% endblock %}

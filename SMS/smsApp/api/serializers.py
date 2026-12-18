@@ -6,6 +6,7 @@ from smsApp.models import (
     AttendanceSession,
     Class,
     ClassSubject,
+    Curriculum,
     Notification,
     Stream,
     Student,
@@ -31,10 +32,19 @@ class UserMeSerializer(serializers.ModelSerializer):
         return obj.get_full_name() or obj.username
 
 
+class CurriculumMiniSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Curriculum
+        fields = ["id", "code", "name"]
+
+
 class ClassMiniSerializer(serializers.ModelSerializer):
+    curriculum = CurriculumMiniSerializer(read_only=True)
+    display_name = serializers.CharField(read_only=True)
+
     class Meta:
         model = Class
-        fields = ["id", "name"]
+        fields = ["id", "name", "display_name", "curriculum"]
 
 
 class StreamMiniSerializer(serializers.ModelSerializer):
@@ -51,12 +61,13 @@ class StudentSerializer(serializers.ModelSerializer):
     full_name = serializers.SerializerMethodField()
     current_class = ClassMiniSerializer(read_only=True)
     current_stream = StreamMiniSerializer(read_only=True)
+    curriculum = CurriculumMiniSerializer(source="current_class.curriculum", read_only=True)
 
     class Meta:
         model = Student
         fields = [
             "id", "admission_number", "full_name", "gender", "status",
-            "current_class", "current_stream", "photo",
+            "curriculum", "current_class", "current_stream", "photo",
         ]
 
     def get_full_name(self, obj) -> str:
@@ -98,7 +109,7 @@ class AttendanceRecordSerializer(serializers.ModelSerializer):
 
     def get_class_subject(self, obj) -> str:
         cs = obj.session.class_subject
-        return f"{cs.class_group.name} - {cs.subject.name}"
+        return f"{cs.class_group.display_name} - {cs.subject.name}"
 
 
 class NotificationSerializer(serializers.ModelSerializer):

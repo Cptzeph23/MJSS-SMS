@@ -25,7 +25,7 @@
                     </th>
                     {% for cell in row.cells %}
                         <td class="{% if row.period.is_break %}table-warning{% endif %}" style="min-width:105px;min-height:54px">
-                            {% if cell.slot %}<div class="fw-semibold">{{ cell.slot.class_group.name }}</div><div class="small">{{ cell.slot.teaching_assignment.class_subject.subject.name }}</div>{% endif %}
+                            {% if cell.slot %}<div class="fw-semibold">{{ cell.slot.class_group.display_name }}</div><div class="small">{{ cell.slot.teaching_assignment.class_subject.subject.name }}</div>{% endif %}
                         </td>
                     {% endfor %}
                 </tr>

@@ -22,6 +22,8 @@
     </div>
 </div>
 
+{% if request.user.role != "DEPUTY_PRINCIPAL" %}<div class="card sms-stat-card p-3 mb-4"><h5>Curriculum and class placement</h5><p class="small text-muted">The student's curriculum is determined by the selected class.</p><form method="post" class="row g-2 align-items-end">{% csrf_token %}<input type="hidden" name="action" value="update_class"><div class="col-md-5"><label class="form-label" for="detail-curriculum">Curriculum</label><select id="detail-curriculum" name="curriculum_id" class="form-select"><option value="">Select curriculum</option>{% for curriculum in curricula %}<option value="{{ curriculum.pk }}" {% if student.current_class.curriculum_id == curriculum.pk %}selected{% endif %}>{{ curriculum.name }}</option>{% endfor %}</select></div><div class="col-md-5"><label class="form-label" for="detail-current-class">Class / grade</label><select id="detail-current-class" name="current_class_id" class="form-select"><option value="">No class assigned</option>{% for class_group in classes %}<option value="{{ class_group.pk }}" data-curriculum-id="{{ class_group.curriculum_id|default_if_none:'' }}" {% if student.current_class_id == class_group.pk %}selected{% endif %}>{{ class_group.display_name }}</option>{% endfor %}</select></div><div class="col-md-2"><button class="btn btn-primary w-100">Save placement</button></div></form></div>{% endif %}
+
 <div class="row g-4">
     <div class="col-md-6">
         <div class="card sms-stat-card p-3">
@@ -102,4 +104,21 @@
         </div>
     </div>
 </div>
+<script>
+(() => {
+    const curriculum = document.getElementById('detail-curriculum');
+    const classSelect = document.getElementById('detail-current-class');
+    if (!curriculum || !classSelect) return;
+    const filterClasses = () => {
+        const selected = curriculum.value;
+        for (const option of classSelect.options) {
+            if (!option.value) continue;
+            option.hidden = Boolean(selected && option.dataset.curriculumId !== selected);
+            if (option.hidden && option.selected) classSelect.value = '';
+        }
+    };
+    curriculum.addEventListener('change', filterClasses);
+    filterClasses();
+})();
+</script>
 {% endblock %}

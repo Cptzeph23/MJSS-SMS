@@ -26,7 +26,7 @@
     <div>{{ school.address }}</div>
   </div>
   <h2 class="title">{{ structure.name }}</h2>
-  {% if student %}<p><b>Student:</b> {{ student.user.get_full_name|default:student.user.username }} &nbsp; <b>Admission:</b> {{ student.admission_number }} &nbsp; <b>Class:</b> {{ student.current_class.name }}</p>{% endif %}
+  {% if student %}<p><b>Student:</b> {{ student.user.get_full_name|default:student.user.username }} &nbsp; <b>Admission:</b> {{ student.admission_number }} &nbsp; <b>Class:</b> {{ student.current_class.display_name }}</p>{% endif %}
   <p><b>M-PESA PAYBILL No.:</b> {{ structure.paybill_number|default:"—" }} &nbsp; <b>Account No.:</b> {{ structure.account_number|default:"—" }}#Student Name</p>
 
   <h3 class="section-title">Tuition</h3>

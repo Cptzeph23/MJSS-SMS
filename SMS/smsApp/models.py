@@ -168,6 +168,29 @@ class School(models.Model):
         return self.name
 
 
+class Curriculum(models.Model):
+    """A school-scoped curriculum such as CBE, IGCSE, or 8-4-4."""
+
+    school = models.ForeignKey(School, on_delete=models.CASCADE, related_name="curricula")
+    code = models.CharField(max_length=20)
+    name = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "curricula"
+        ordering = ["school", "name"]
+        constraints = [
+            models.UniqueConstraint(fields=["school", "code"], name="uniq_curriculum_code_per_school"),
+            models.UniqueConstraint(fields=["school", "name"], name="uniq_curriculum_name_per_school"),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class Campus(models.Model):
     school = models.ForeignKey(School, on_delete=models.CASCADE, related_name="campuses")
     name = models.CharField(max_length=255)
@@ -345,6 +368,9 @@ class Class(models.Model):
         Campus, on_delete=models.SET_NULL, related_name="classes", blank=True, null=True
     )
     program = models.ForeignKey(Program, on_delete=models.SET_NULL, related_name="classes", blank=True, null=True)
+    curriculum = models.ForeignKey(
+        Curriculum, on_delete=models.SET_NULL, related_name="classes", blank=True, null=True,
+    )
     department = models.ForeignKey(
         Department, on_delete=models.SET_NULL, related_name="classes", blank=True, null=True
     )
@@ -366,13 +392,21 @@ class Class(models.Model):
         ordering = ["school", "program", "level_order", "name"]
         verbose_name_plural = "Classes"
         constraints = [
+            models.UniqueConstraint(fields=["program", "name"], name="uniq_class_name_per_program"),
             models.UniqueConstraint(
-                fields=["program", "name"], name="uniq_class_name_per_program"
-            )
+                fields=["curriculum", "name"], condition=models.Q(curriculum__isnull=False),
+                name="uniq_class_name_per_curriculum",
+            ),
         ]
 
+    @property
+    def display_name(self):
+        if self.curriculum_id:
+            return f"{self.curriculum.name} · {self.name}"
+        return self.name
+
     def __str__(self) -> str:
-        return f"{self.name} ({self.program.name if self.program_id else 'No program'})"
+        return self.display_name
 
 
 class Stream(models.Model):
@@ -514,6 +548,11 @@ class Student(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user.get_full_name() or self.user.username} ({self.admission_number})"
+
+    @property
+    def curriculum(self):
+        """Current curriculum is derived from the student's current class."""
+        return self.current_class.curriculum if self.current_class_id else None
 
 
 class StudentGuardian(models.Model):

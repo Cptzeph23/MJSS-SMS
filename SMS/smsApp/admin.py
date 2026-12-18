@@ -29,6 +29,7 @@ from .models import (
     Class,
     ClassSubject,
     CourseMaterial,
+    Curriculum,
     Department,
     Discussion,
     DiscussionReply,
@@ -136,6 +137,13 @@ class ProgramAdmin(admin.ModelAdmin):
     search_fields = ("name", "code")
 
 
+@admin.register(Curriculum)
+class CurriculumAdmin(admin.ModelAdmin):
+    list_display = ("name", "code", "school", "is_active")
+    list_filter = ("school", "is_active")
+    search_fields = ("name", "code")
+
+
 @admin.register(AcademicYear)
 class AcademicYearAdmin(admin.ModelAdmin):
     list_display = ("name", "school", "start_date", "end_date", "is_current")
@@ -150,9 +158,9 @@ class TermAdmin(admin.ModelAdmin):
 
 @admin.register(Class)
 class ClassAdmin(admin.ModelAdmin):
-    list_display = ("name", "program", "school", "campus", "class_teacher", "is_active")
-    list_filter = ("school", "program", "campus", "is_active")
-    search_fields = ("name",)
+    list_display = ("name", "curriculum", "program", "school", "campus", "class_teacher", "is_active")
+    list_filter = ("school", "curriculum", "program", "campus", "is_active")
+    search_fields = ("name", "curriculum__name")
 
 
 @admin.register(Stream)

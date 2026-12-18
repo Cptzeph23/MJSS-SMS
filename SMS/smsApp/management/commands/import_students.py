@@ -3,10 +3,10 @@ from datetime import date
 from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import models, transaction
 from django.utils.crypto import get_random_string
 
-from smsApp.models import Class, School, Student, User
+from smsApp.models import Class, Curriculum, School, Student, User
 
 
 class Command(BaseCommand):
@@ -82,9 +82,23 @@ class Command(BaseCommand):
                         updates["status"] = row["status"].strip()
                     class_name = (row.get("class_name") or "").strip()
                     if class_name:
-                        class_group = Class.objects.filter(school=school, name=class_name).first()
-                        if class_group is None:
+                        class_queryset = Class.objects.filter(
+                            school=school, name__iexact=class_name, is_active=True,
+                        ).select_related("curriculum")
+                        curriculum_key = (row.get("curriculum_code") or row.get("curriculum") or "").strip()
+                        if curriculum_key:
+                            curriculum = Curriculum.objects.filter(school=school, is_active=True).filter(
+                                models.Q(code__iexact=curriculum_key) | models.Q(name__iexact=curriculum_key)
+                            ).first()
+                            if curriculum is None:
+                                raise CommandError(f"Line {line_number}: curriculum not found in school.")
+                            class_queryset = class_queryset.filter(curriculum=curriculum)
+                        matching_classes = list(class_queryset[:2])
+                        if not matching_classes:
                             raise CommandError(f"Line {line_number}: class_name not found in school.")
+                        if len(matching_classes) > 1:
+                            raise CommandError(f"Line {line_number}: class_name is ambiguous; provide curriculum_code.")
+                        class_group = matching_classes[0]
                         updates["current_class"] = class_group
                     Student.objects.filter(pk=student.pk).update(**updates)
         except FileNotFoundError as exc:

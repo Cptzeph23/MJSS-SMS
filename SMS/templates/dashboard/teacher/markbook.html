@@ -10,7 +10,7 @@
         <select class="form-select" id="assessment-select" name="assessment" required>
             <option value="">Select a class, subject and assessment</option>
             {% for assessment in assessments %}
-                <option value="{{ assessment.pk }}" {% if selected_assessment.pk == assessment.pk %}selected{% endif %}>{{ assessment.term.academic_year.name }} · {{ assessment.term.name }} · {{ assessment.class_subject.class_group.name }} · {{ assessment.class_subject.subject.name }} · {{ assessment.title }}</option>
+                <option value="{{ assessment.pk }}" {% if selected_assessment.pk == assessment.pk %}selected{% endif %}>{{ assessment.term.academic_year.name }} · {{ assessment.term.name }} · {{ assessment.class_subject.class_group.display_name }} · {{ assessment.class_subject.subject.name }} · {{ assessment.title }}</option>
             {% endfor %}
         </select>
         <button class="btn btn-outline-primary" type="submit">Load class</button>
@@ -22,7 +22,7 @@
 {% if selected_assessment %}
 <div class="card sms-stat-card p-3">
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
-        <div><h5 class="mb-1">{{ selected_assessment.class_subject.class_group.name }} — {{ selected_assessment.class_subject.subject.name }}</h5><div class="text-muted">{{ selected_assessment.term.academic_year.name }} · {{ selected_assessment.term.name }} · {{ selected_assessment.title }} · Maximum: {{ selected_assessment.component.max_marks }}</div></div>
+        <div><h5 class="mb-1">{{ selected_assessment.class_subject.class_group.display_name }} — {{ selected_assessment.class_subject.subject.name }}</h5><div class="text-muted">{{ selected_assessment.term.academic_year.name }} · {{ selected_assessment.term.name }} · {{ selected_assessment.title }} · Maximum: {{ selected_assessment.component.max_marks }}</div></div>
         <span class="badge text-bg-secondary">{{ selected_assessment.get_workflow_status_display }}</span>
     </div>
     <form method="post">

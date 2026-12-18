@@ -49,6 +49,7 @@ from .models import (
     Class,
     ClassSubject,
     CourseMaterial,
+    Curriculum,
     Department,
     Discussion,
     Enrollment,
@@ -347,7 +348,10 @@ class GlobalSearchView(LoginRequiredMixin, View):
 
         if len(query) >= 2:
             text_q = Q(user__first_name__icontains=query) | Q(user__last_name__icontains=query) \
-                | Q(user__username__icontains=query) | Q(admission_number__icontains=query)
+                | Q(user__username__icontains=query) | Q(admission_number__icontains=query) \
+                | Q(current_class__name__icontains=query) \
+                | Q(current_class__curriculum__name__icontains=query) \
+                | Q(current_class__curriculum__code__icontains=query)
             own_student_ids = []
             class_subjects = ClassSubject.objects.none()
 
@@ -357,7 +361,10 @@ class GlobalSearchView(LoginRequiredMixin, View):
                     Q(staff_id__icontains=query) | Q(job_title__icontains=query)
                     | Q(user__first_name__icontains=query) | Q(user__last_name__icontains=query)
                 ).select_related("user", "school")
-                classes = Class.objects.filter(name__icontains=query).select_related("school")
+                classes = Class.objects.filter(
+                    Q(name__icontains=query) | Q(curriculum__name__icontains=query)
+                    | Q(curriculum__code__icontains=query)
+                ).select_related("school", "curriculum")
                 invoices = Invoice.objects.filter(
                     Q(invoice_number__icontains=query) | Q(student__admission_number__icontains=query)
                 ).select_related("student__user", "school")
@@ -370,7 +377,7 @@ class GlobalSearchView(LoginRequiredMixin, View):
                 add(staff_records, kind="Staff", title=lambda obj: obj.user.get_full_name() or obj.staff_id,
                     detail=lambda obj: f"{obj.school.name} · {obj.staff_id}",
                     url=lambda obj: reverse("dashboard:super_admin_users"))
-                add(classes, kind="Class", title=lambda obj: obj.name,
+                add(classes, kind="Class", title=lambda obj: obj.display_name,
                     detail=lambda obj: obj.school.name,
                     url=lambda obj: reverse("dashboard:super_admin_school_config"))
             elif role in {User.Role.PARENT, User.Role.STUDENT}:
@@ -387,7 +394,7 @@ class GlobalSearchView(LoginRequiredMixin, View):
                 subject_url = lambda obj: reverse("dashboard:parent_child_academic", args=[own_student_ids[0]]) \
                     if role == User.Role.PARENT and own_student_ids else reverse("dashboard:student_academic")
                 add(subject_matches, kind="Subject", title=lambda obj: obj.subject.name,
-                    detail=lambda obj: obj.class_group.name, url=subject_url)
+                    detail=lambda obj: obj.class_group.display_name, url=subject_url)
                 assessment_qs = Assessment.objects.filter(
                     class_subject__in=class_subjects,
                     workflow_status=Assessment.WorkflowStatus.PUBLISHED,
@@ -402,7 +409,7 @@ class GlobalSearchView(LoginRequiredMixin, View):
                     student_url = lambda obj: reverse("dashboard:student_academic")
                     assessment_url = lambda obj: reverse("dashboard:student_academic")
                 add(assessment_qs, kind="Assessment", title=lambda obj: obj.title,
-                    detail=lambda obj: f"{obj.class_subject.class_group.name} · {obj.class_subject.subject.name} · {obj.term}",
+                    detail=lambda obj: f"{obj.class_subject.class_group.display_name} · {obj.class_subject.subject.name} · {obj.term}",
                     url=assessment_url)
                 invoices = Invoice.objects.filter(student_id__in=own_student_ids).filter(
                     Q(invoice_number__icontains=query) | Q(student__admission_number__icontains=query)
@@ -442,13 +449,16 @@ class GlobalSearchView(LoginRequiredMixin, View):
                 ).filter(Q(title__icontains=query) | Q(class_subject__subject__name__icontains=query)) \
                     .select_related("class_subject__subject", "class_subject__class_group", "term")
                 add(assessments, kind="Assessment", title=lambda obj: obj.title,
-                    detail=lambda obj: f"{obj.class_subject.class_group.name} · {obj.class_subject.subject.name} · {obj.term}",
+                    detail=lambda obj: f"{obj.class_subject.class_group.display_name} · {obj.class_subject.subject.name} · {obj.term}",
                     url=lambda obj: reverse("dashboard:teacher_marks_entry", args=[obj.pk]))
                 class_matches = class_subjects.filter(
-                    Q(class_group__name__icontains=query) | Q(subject__name__icontains=query)
+                    Q(class_group__name__icontains=query)
+                    | Q(class_group__curriculum__name__icontains=query)
+                    | Q(class_group__curriculum__code__icontains=query)
+                    | Q(subject__name__icontains=query)
                 )
                 add(class_matches, kind="Class / Subject",
-                    title=lambda obj: f"{obj.class_group.name} · {obj.subject.name}",
+                    title=lambda obj: f"{obj.class_group.display_name} · {obj.subject.name}",
                     detail=lambda obj: "Your teaching assignment",
                     url=lambda obj: reverse("dashboard:teacher_class_roster", args=[obj.pk]))
                 student_url = lambda obj: reverse("dashboard:teacher_classes")
@@ -493,13 +503,16 @@ class GlobalSearchView(LoginRequiredMixin, View):
                             Q(staff_id__icontains=query) | Q(job_title__icontains=query)
                             | Q(user__first_name__icontains=query) | Q(user__last_name__icontains=query)
                         ).select_related("user")
-                        classes = Class.objects.filter(school=school, name__icontains=query)
+                        classes = Class.objects.filter(school=school).filter(
+                            Q(name__icontains=query) | Q(curriculum__name__icontains=query)
+                            | Q(curriculum__code__icontains=query)
+                        ).select_related("curriculum")
                         subjects = Subject.objects.filter(school=school, name__icontains=query)
                         student_url = lambda obj: reverse("dashboard:academic_admin_student_detail", args=[obj.pk])
                         add(staff_records, kind="Teacher", title=lambda obj: obj.user.get_full_name() or obj.staff_id,
                             detail=lambda obj: f"{obj.staff_id} · {obj.job_title}",
                             url=lambda obj: reverse("dashboard:staff_admin_staff_list") + "?teachers=1")
-                        add(classes, kind="Class", title=lambda obj: obj.name,
+                        add(classes, kind="Class", title=lambda obj: obj.display_name,
                             detail=lambda obj: "School class", url=lambda obj: reverse("dashboard:principal_configuration"))
                         add(subjects, kind="Subject", title=lambda obj: obj.name,
                             detail=lambda obj: obj.code, url=lambda obj: reverse("dashboard:principal_configuration"))
@@ -516,7 +529,10 @@ class GlobalSearchView(LoginRequiredMixin, View):
                             Q(staff_id__icontains=query) | Q(job_title__icontains=query)
                             | Q(user__first_name__icontains=query) | Q(user__last_name__icontains=query)
                         ).select_related("user")
-                        classes = Class.objects.filter(school=school, name__icontains=query)
+                        classes = Class.objects.filter(school=school).filter(
+                            Q(name__icontains=query) | Q(curriculum__name__icontains=query)
+                            | Q(curriculum__code__icontains=query)
+                        ).select_related("curriculum")
                         subjects = Subject.objects.filter(school=school, name__icontains=query)
                         guardians = Guardian.objects.filter(school=school).filter(
                             Q(first_name__icontains=query) | Q(last_name__icontains=query)
@@ -526,7 +542,7 @@ class GlobalSearchView(LoginRequiredMixin, View):
                         add(staff_records, kind="Staff", title=lambda obj: obj.user.get_full_name() or obj.staff_id,
                             detail=lambda obj: f"{obj.staff_id} · {obj.job_title}",
                             url=lambda obj: reverse("dashboard:staff_admin_staff_list"))
-                        add(classes, kind="Class", title=lambda obj: obj.name,
+                        add(classes, kind="Class", title=lambda obj: obj.display_name,
                             detail=lambda obj: "School class",
                             url=lambda obj: reverse("dashboard:principal_configuration"))
                         add(subjects, kind="Subject", title=lambda obj: obj.name,
@@ -2588,7 +2604,7 @@ class FinanceAdminFeeStructuresView(FinanceRequiredMixin, TemplateView):
             "school": school, "structures": structures, "edit_structure": edit_structure,
             "academic_years": AcademicYear.objects.filter(school=school) if school else [],
             "terms": Term.objects.filter(academic_year__school=school) if school else [],
-            "classes": Class.objects.filter(school=school, is_active=True).select_related("program") if school else [],
+            "classes": Class.objects.filter(school=school, is_active=True).select_related("curriculum") if school else [],
             "categories": FeeCategory.objects.filter(school=school, is_active=True) if school else [],
             "default_particulars": ["Admission", "Student ID", "Tuition", "Meals", "Caution", "Activity fee", "Medical fee"],
             "default_optional_particulars": ["Coding and Robotics"],
@@ -3378,7 +3394,8 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         school = self.get_school(self.request)
-        classes = Class.objects.filter(school=school, is_active=True).select_related("program") if school else Class.objects.none()
+        classes = Class.objects.filter(school=school, is_active=True).select_related("curriculum", "program") if school else Class.objects.none()
+        curricula = Curriculum.objects.filter(school=school, is_active=True) if school else Curriculum.objects.none()
         subjects = Subject.objects.filter(school=school, is_active=True).select_related("department") if school else Subject.objects.none()
         class_subjects = ClassSubject.objects.filter(class_group__school=school, is_active=True).select_related("class_group", "subject") if school else ClassSubject.objects.none()
         teaching_staff = Staff.objects.filter(
@@ -3390,6 +3407,7 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
         context.update({
             "school": school,
             "classes": classes,
+            "curricula": curricula,
             "streams": Stream.objects.filter(class_group__school=school, is_active=True).select_related("class_group") if school else [],
             "subjects": subjects,
             "departments": Department.objects.filter(school=school, is_active=True) if school else [],
@@ -3411,6 +3429,7 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
         edit_models = {
             "department": (Department, {"school": school}), "academic_year": (AcademicYear, {"school": school}),
             "term": (Term, {"academic_year__school": school}), "class": (Class, {"school": school}),
+            "curriculum": (Curriculum, {"school": school}),
             "stream": (Stream, {"class_group__school": school}), "subject": (Subject, {"school": school}),
             "assessment_type": (AssessmentType, {"school": school}), "grading_scheme": (GradingScheme, {"school": school}),
             "report_template": (ReportTemplate, {"school": school}), "structure": (AssessmentStructure, {"school": school}),
@@ -3437,7 +3456,9 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
                 elif module == "term":
                     obj = get_object_or_404(Term, pk=obj_id, academic_year__school=school); obj.name = request.POST.get("name", "").strip(); obj.term_number = int(request.POST.get("term_number")); obj.start_date = datetime.date.fromisoformat(request.POST.get("start_date")); obj.end_date = datetime.date.fromisoformat(request.POST.get("end_date")); obj.is_current = request.POST.get("is_current") == "on"; obj.save()
                 elif module == "class":
-                    obj = get_object_or_404(Class, pk=obj_id, school=school); obj.name = request.POST.get("name", "").strip(); obj.level_order = int(request.POST.get("level_order") or 0); obj.save(update_fields=["name", "level_order", "updated_at"])
+                    obj = get_object_or_404(Class, pk=obj_id, school=school); obj.name = request.POST.get("name", "").strip(); obj.level_order = int(request.POST.get("level_order") or 0); obj.curriculum = get_object_or_404(Curriculum, pk=request.POST.get("curriculum_id"), school=school, is_active=True); obj.save(update_fields=["name", "level_order", "curriculum", "updated_at"])
+                elif module == "curriculum":
+                    obj = get_object_or_404(Curriculum, pk=obj_id, school=school); obj.name = request.POST.get("name", "").strip(); obj.code = request.POST.get("code", "").strip().upper(); obj.save(update_fields=["name", "code", "updated_at"])
                 elif module == "stream":
                     obj = get_object_or_404(Stream, pk=obj_id, class_group__school=school); obj.name = request.POST.get("name", "").strip(); obj.capacity = int(request.POST.get("capacity") or 0); obj.save(update_fields=["name", "capacity", "updated_at"])
                 elif module == "subject":
@@ -3458,6 +3479,12 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
                     head_queryset = head_queryset.filter(role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
                 head = head_queryset.filter(pk=request.POST.get("head_id")).first() if request.POST.get("head_id") else None
                 Department.objects.create(school=school, head=head, name=request.POST.get("name", "").strip(), code=request.POST.get("code", "").strip())
+            elif action == "add_curriculum":
+                Curriculum.objects.create(
+                    school=school, code=request.POST.get("code", "").strip().upper(),
+                    name=request.POST.get("name", "").strip(),
+                    description=request.POST.get("description", "").strip(),
+                )
             elif action == "add_academic_year":
                 AcademicYear.objects.create(school=school, name=request.POST.get("name", "").strip(), start_date=datetime.date.fromisoformat(request.POST.get("start_date")), end_date=datetime.date.fromisoformat(request.POST.get("end_date")), is_current=request.POST.get("is_current") == "on")
             elif action == "add_term":
@@ -3476,7 +3503,8 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
             elif action == "add_class":
                 department = Department.objects.filter(pk=request.POST.get("department_id"), school=school).first() if request.POST.get("department_id") else None
                 class_teacher = User.objects.filter(pk=request.POST.get("class_teacher_id"), staff_profile__school=school, role=User.Role.TEACHER).first() if request.POST.get("class_teacher_id") else None
-                Class.objects.create(school=school, department=department, class_teacher=class_teacher, name=request.POST.get("name", "").strip(), level_order=int(request.POST.get("level_order") or 0))
+                curriculum = get_object_or_404(Curriculum, pk=request.POST.get("curriculum_id"), school=school, is_active=True)
+                Class.objects.create(school=school, curriculum=curriculum, department=department, class_teacher=class_teacher, name=request.POST.get("name", "").strip(), level_order=int(request.POST.get("level_order") or 0))
             elif action == "add_subject":
                 department = Department.objects.filter(pk=request.POST.get("department_id"), school=school).first() if request.POST.get("department_id") else None
                 Subject.objects.create(school=school, code=request.POST.get("code", "").strip(), name=request.POST.get("name", "").strip(), description=request.POST.get("description", "").strip(), department=department)
@@ -3552,7 +3580,7 @@ class AcademicAdminDashboardView(AcademicAdminRequiredMixin, TemplateView):
                 Class.objects.filter(school=school, is_active=True)
                 .annotate(student_count=Count("students", filter=Q(students__is_active=True)))
                 .order_by("level_order", "name")
-                .values("name", "student_count")
+                .values("name", "curriculum__name", "student_count")
             )
             from django.db.models import Count as _Count
             status_counts = dict(
@@ -3619,12 +3647,12 @@ class AcademicAdminDashboardView(AcademicAdminRequiredMixin, TemplateView):
                 }
             fee_class_chart = [
                 {
-                    "name": row["name"],
+                    "name": f"{row['curriculum__name']} · {row['name']}" if row["curriculum__name"] else row["name"],
                     "total_billed": float(grouped_fees.get(row["id"], {}).get("total_billed") or 0),
                     "total_paid": float(grouped_fees.get(row["id"], {}).get("total_paid") or 0),
                 }
                 for row in Class.objects.filter(school=school, is_active=True)
-                .order_by("level_order", "name").values("id", "name")
+                .order_by("curriculum__name", "level_order", "name").values("id", "name", "curriculum__name")
             ] if can_view_finance_chart else []
             gender_counts = {
                 row["gender"]: row["count"]
@@ -3669,7 +3697,7 @@ class AcademicAdminStudentsView(AcademicAdminRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         school = self.get_school(self.request)
         students_qs = Student.objects.filter(school=school).select_related(
-            "user", "current_class", "current_stream"
+            "user", "current_class__curriculum", "current_stream"
         ).order_by("current_class__name", "user__last_name", "user__first_name", "admission_number") if school else Student.objects.none()
 
         class_id = self.request.GET.get("class_id", "").strip()
@@ -3677,6 +3705,11 @@ class AcademicAdminStudentsView(AcademicAdminRequiredMixin, TemplateView):
             students_qs = students_qs.filter(current_class_id=class_id)
         else:
             class_id = ""
+        curriculum_id = self.request.GET.get("curriculum_id", "").strip()
+        if curriculum_id.isdigit():
+            students_qs = students_qs.filter(current_class__curriculum_id=curriculum_id)
+        else:
+            curriculum_id = ""
 
         search = self.request.GET.get("q", "").strip()
         if search:
@@ -3693,14 +3726,16 @@ class AcademicAdminStudentsView(AcademicAdminRequiredMixin, TemplateView):
         page_obj = paginator.get_page(self.request.GET.get("page"))
         grouped = {}
         for student in page_obj.object_list:
-            label = student.current_class.name if student.current_class_id else "No class assigned"
+            label = student.current_class.display_name if student.current_class_id else "No class assigned"
             grouped.setdefault(label, []).append(student)
         student_groups = [{"class_name": label, "students": rows} for label, rows in grouped.items()]
         context.update({
             "school": school, "students": page_obj, "student_groups": student_groups,
             "page_obj": page_obj, "search": search, "page_size": page_size,
             "selected_class_id": class_id,
-            "classes": Class.objects.filter(school=school, is_active=True).order_by("name") if school else [],
+            "selected_curriculum_id": curriculum_id,
+            "classes": Class.objects.filter(school=school, is_active=True).select_related("curriculum").order_by("curriculum__name", "level_order", "name") if school else [],
+            "curricula": Curriculum.objects.filter(school=school, is_active=True).order_by("name") if school else [],
             "transport_routes": FeeStructureTransport.objects.filter(
                 structure__school=school, structure__academic_year__is_current=True,
                 structure__is_active=True,
@@ -3717,15 +3752,27 @@ class AcademicAdminStudentsView(AcademicAdminRequiredMixin, TemplateView):
         if gender not in Student.Gender.values:
             return HttpResponseForbidden("Select Male, Female, or Other for student gender.")
         try:
+            current_class = Class.objects.filter(
+                pk=request.POST.get("current_class_id"), school=school, is_active=True,
+            ).select_related("curriculum").first() if request.POST.get("current_class_id") else None
+            curriculum_id = request.POST.get("curriculum_id", "").strip()
+            if current_class and (
+                not current_class.curriculum_id
+                or str(current_class.curriculum_id) != curriculum_id
+            ):
+                return HttpResponseForbidden("Select a curriculum and a class that belongs to it.")
+            if curriculum_id and current_class is None:
+                return HttpResponseForbidden("Select a class within the chosen curriculum.")
+            if curriculum_id and not Curriculum.objects.filter(
+                pk=curriculum_id, school=school, is_active=True,
+            ).exists():
+                return HttpResponseForbidden("Select a valid curriculum for this school.")
             transport_option = request.POST.get("transport_option", "NONE")
             transport_period = request.POST.get("transport_period", "NONE")
             transport_route = request.POST.get("transport_route", "").strip()
             if transport_option not in {"NONE", "ONE_WAY", "TWO_WAY"}:
                 return HttpResponseForbidden("Select a valid transport option.")
             if transport_option != "NONE":
-                current_class = Class.objects.filter(
-                    pk=request.POST.get("current_class_id"), school=school, is_active=True,
-                ).first()
                 if transport_period not in {"MORNING", "EVENING", "BOTH"} or not current_class:
                     return HttpResponseForbidden("Select a class and bus schedule for transport.")
                 route_exists = FeeStructureTransport.objects.filter(
@@ -3752,10 +3799,7 @@ class AcademicAdminStudentsView(AcademicAdminRequiredMixin, TemplateView):
                 photo=validate_upload(
                     request.FILES.get("photo"), validate_image_content, 5,
                 ),
-                current_class=(
-                    Class.objects.filter(pk=request.POST.get("current_class_id"), school=school).first()
-                    if request.POST.get("current_class_id") else None
-                ),
+                current_class=current_class,
                 transport_option=transport_option,
                 transport_period=transport_period,
                 transport_route=transport_route if transport_option != "NONE" else "",
@@ -3776,8 +3820,8 @@ class AcademicAdminStudentImportTemplateView(AcademicAdminRequiredMixin, View):
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="student_import_template.csv"'
         writer = csv.writer(response)
-        headers = ["username", "first_name", "last_name", "email", "admission_number", "admission_date", "gender", "class_name", "status"]
-        example = ["student-001", "Jane", "Doe", "jane@example.com", "ADM001", "2026-01-06", "F", "Grade 1", "ACTIVE"]
+        headers = ["username", "first_name", "last_name", "email", "admission_number", "admission_date", "gender", "curriculum_code", "class_name", "status"]
+        example = ["student-001", "Jane", "Doe", "jane@example.com", "ADM001", "2026-01-06", "F", "CBE", "Grade 7", "ACTIVE"]
         if request.user.role != User.Role.PRINCIPAL:
             headers += ["parent_phone", "parent_first_name", "parent_last_name", "parent_relationship"]
             example += ["+254700000000", "Mary", "Doe", "Mother"]
@@ -3848,9 +3892,23 @@ class AcademicAdminStudentImportView(AcademicAdminRequiredMixin, View):
                     class_name = row.get("class_name", "")
                     if not admission_number or not username or not class_name:
                         raise ValueError(f"Row {line}: username, admission_number, and class_name are required.")
-                    class_group = Class.objects.filter(school=school, name__iexact=class_name, is_active=True).first()
-                    if class_group is None:
+                    class_queryset = Class.objects.filter(
+                        school=school, name__iexact=class_name, is_active=True,
+                    ).select_related("curriculum")
+                    curriculum_key = row.get("curriculum_code", "") or row.get("curriculum", "")
+                    if curriculum_key:
+                        curriculum = Curriculum.objects.filter(school=school, is_active=True).filter(
+                            Q(code__iexact=curriculum_key) | Q(name__iexact=curriculum_key)
+                        ).first()
+                        if curriculum is None:
+                            raise ValueError(f"Row {line}: curriculum '{curriculum_key}' was not found in this school.")
+                        class_queryset = class_queryset.filter(curriculum=curriculum)
+                    matching_classes = list(class_queryset[:2])
+                    if not matching_classes:
                         raise ValueError(f"Row {line}: class '{class_name}' was not found in this school.")
+                    if len(matching_classes) > 1:
+                        raise ValueError(f"Row {line}: class '{class_name}' is ambiguous; provide curriculum_code.")
+                    class_group = matching_classes[0]
                     try:
                         admission_date = datetime.date.fromisoformat(row.get("admission_date", ""))
                     except ValueError as exc:
@@ -4051,6 +4109,8 @@ class AcademicAdminStudentDetailView(AcademicAdminRequiredMixin, View):
         return render(request, self.template_name, {
             "student": student, "active": self.active_nav,
             "guardians": guardians, "enrollments": enrollments,
+            "classes": Class.objects.filter(school=school, is_active=True).select_related("curriculum").order_by("curriculum__name", "level_order", "name"),
+            "curricula": Curriculum.objects.filter(school=school, is_active=True).order_by("name"),
             "status_choices": Student.Status.choices,
             "gender_choices": Student.Gender.choices,
             "transport_routes": transport_routes,
@@ -4061,6 +4121,27 @@ class AcademicAdminStudentDetailView(AcademicAdminRequiredMixin, View):
             return HttpResponseForbidden("Deputy Principals cannot change student status.")
         school = self.get_school(request)
         student = get_object_or_404(Student, pk=student_id, school=school)
+        if request.POST.get("action") == "update_class":
+            class_id = request.POST.get("current_class_id", "").strip()
+            curriculum_id = request.POST.get("curriculum_id", "").strip()
+            if class_id:
+                class_group = get_object_or_404(
+                    Class.objects.select_related("curriculum"), pk=class_id,
+                    school=school, is_active=True, curriculum_id=curriculum_id,
+                )
+                student.current_class = class_group
+                student.current_stream = None
+                student.save(update_fields=["current_class", "current_stream", "updated_at"])
+                ensure_current_term_invoice_for_student(
+                    student=student, issued_by=request.user, request=request,
+                )
+            elif curriculum_id:
+                return HttpResponseForbidden("Choose a class within the selected curriculum.")
+            else:
+                student.current_class = None
+                student.current_stream = None
+                student.save(update_fields=["current_class", "current_stream", "updated_at"])
+            return redirect("dashboard:academic_admin_student_detail", student_id=student.pk)
         if request.POST.get("action") == "update_photo":
             try:
                 photo = validate_upload(
