@@ -45,6 +45,7 @@
 <div class="card sms-stat-card p-3 mb-4">
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
         <div><h5 class="mb-1">{{ selected_curriculum.name|default:"Curriculum" }} weekly timetable preview</h5>
+            <p class="small text-muted mb-0">{{ curriculum_slot_count }} lesson slots in this curriculum and term.</p>
             {% if selected_term %}<p class="small text-muted mb-0">{{ selected_term.academic_year.name }} · {{ selected_term.name }}</p>{% endif %}
         </div>
         <div class="d-flex align-items-center gap-2"><span class="badge text-bg-light">Activities, breaks, open periods, and assigned lessons</span>

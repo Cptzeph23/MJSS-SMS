@@ -7,6 +7,7 @@ from datetime import time
 import re
 
 from django.db import transaction
+from django.db.models import Q
 
 from .models import ClassSubject, Period, Subject, TimetableSlot
 
@@ -202,8 +203,9 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
     _curriculum_key(curriculum)
     if term.academic_year.school_id != curriculum.school_id:
         raise ValueError("The selected term must belong to this curriculum's school.")
-    if TimetableSlot.objects.filter(
-        term=term, class_group__curriculum=curriculum,
+    if TimetableSlot.objects.filter(term=term).filter(
+        Q(period__curriculum=curriculum)
+        | Q(class_group__curriculum=curriculum)
     ).exists():
         raise ValueError("This curriculum already has timetable slots for the selected term. Remove them before rebuilding the subject timetable.")
 

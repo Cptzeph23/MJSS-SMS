@@ -4098,8 +4098,11 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
         if selected_term:
             term_id = str(selected_term.pk)
         periods = Period.objects.filter(
-            school=school, curriculum=selected_curriculum,
-        ).annotate(slot_count=Count("timetable_slots")).order_by("order") if school and selected_curriculum else Period.objects.none()
+            school=school,
+        ).filter(
+            Q(curriculum=selected_curriculum)
+            | Q(timetable_slots__class_group__curriculum=selected_curriculum)
+        ).annotate(slot_count=Count("timetable_slots")).distinct().order_by("order") if school and selected_curriculum else Period.objects.none()
         assignments = TeachingAssignment.objects.filter(
             class_subject__class_group__school=school, is_active=True
         ).select_related("teacher__user", "class_subject__class_group", "class_subject__subject", "term") if school else TeachingAssignment.objects.none()
@@ -4121,7 +4124,13 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
         slots = TimetableSlot.objects.filter(
             term=selected_term, term__academic_year__school=school,
         ).select_related("period", "class_group__curriculum", "teacher__user", "class_subject__subject", "teaching_assignment", "term") if school and selected_term else TimetableSlot.objects.none()
-        curriculum_slots = slots.filter(class_group__curriculum=selected_curriculum) if selected_curriculum else TimetableSlot.objects.none()
+        # The period's curriculum is the authoritative timetable scope. Some
+        # older class records predate curriculum links, but their lessons are
+        # still tied to the correct curriculum-specific periods.
+        curriculum_slots = slots.filter(
+            Q(period__curriculum=selected_curriculum)
+            | Q(class_group__curriculum=selected_curriculum)
+        ).distinct() if selected_curriculum else TimetableSlot.objects.none()
         slots_by_period_day = {}
         for slot in curriculum_slots:
             slots_by_period_day.setdefault((slot.period_id, slot.day_of_week), []).append(slot)
@@ -4142,6 +4151,7 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
             "school": school, "periods": periods, "assignments": assignments,
             "class_subjects": class_subjects,
             "slots": slots, "rooms": rooms, "day_choices": TimetableSlot.DayOfWeek.choices,
+            "curriculum_slot_count": curriculum_slots.count(),
             "curricula": curricula, "selected_curriculum": selected_curriculum,
             "selected_curriculum_id": curriculum_id,
             "terms": terms, "selected_term": selected_term, "selected_term_id": term_id,
@@ -4155,6 +4165,21 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
     def post(self, request):
         school = self.get_school(request)
         action = request.POST.get("action")
+        def redirect_to_timetable():
+            url = reverse("dashboard:principal_timetable")
+            query = {}
+            posted_curriculum_id = request.POST.get("curriculum_id", "")
+            if posted_curriculum_id.isdigit() and Curriculum.objects.filter(
+                pk=posted_curriculum_id, school=school,
+            ).exists():
+                query["curriculum_id"] = posted_curriculum_id
+            posted_term_id = request.POST.get("term_id", "")
+            if posted_term_id.isdigit() and Term.objects.filter(
+                pk=posted_term_id, academic_year__school=school,
+            ).exists():
+                query["term_id"] = posted_term_id
+            return f"{url}?{urlencode(query)}" if query else url
+
         try:
             if action == "generate_curriculum_periods":
                 curriculum = get_object_or_404(
@@ -4172,10 +4197,11 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
                     academic_year__school=school,
                 )
                 populate_curriculum_subjects(curriculum=curriculum)
-                generate_subject_timetable(
+                created_count = generate_subject_timetable(
                     curriculum=curriculum, term=term, created_by=request.user,
                     request=request,
                 )
+                messages.success(request, f"Timetable populated with {created_count} subject lesson slots.")
             elif action == "delete_period":
                 period = get_object_or_404(
                     Period, pk=request.POST.get("period_id"), school=school,
@@ -4226,20 +4252,12 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
             else:
                 raise ValueError("Unsupported timetable action.")
         except IntegrityError as exc:
-            return HttpResponseForbidden("Timetable clash: that teacher or class already has this day and period.")
+            messages.warning(request, "That timetable slot conflicts with an existing class, teacher, or room booking. The timetable page is unchanged.")
+            return redirect(redirect_to_timetable())
         except (ValueError, TypeError) as exc:
-            return HttpResponseForbidden(str(exc))
-        redirect_url = reverse("dashboard:principal_timetable")
-        curriculum_id = request.POST.get("curriculum_id", "")
-        query = {}
-        if curriculum_id.isdigit() and Curriculum.objects.filter(pk=curriculum_id, school=school).exists():
-            query["curriculum_id"] = curriculum_id
-        term_id = request.POST.get("term_id", "")
-        if term_id.isdigit() and Term.objects.filter(pk=term_id, academic_year__school=school).exists():
-            query["term_id"] = term_id
-        if query:
-            redirect_url += "?" + urlencode(query)
-        return redirect(redirect_url)
+            messages.warning(request, str(exc))
+            return redirect(redirect_to_timetable())
+        return redirect(redirect_to_timetable())
 
 
 class PrincipalTimetablePDFView(PrincipalTimetableView):
