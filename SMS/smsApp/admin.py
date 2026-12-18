@@ -739,7 +739,7 @@ class TimetableSlotAdmin(admin.ModelAdmin):
     without the friendly per-conflict-type error messages."""
 
     list_display = (
-        "class_group", "teaching_assignment", "day_of_week", "period", "room", "term",
+        "class_group", "class_subject", "teacher", "day_of_week", "period", "room", "term",
     )
     list_filter = ("term", "day_of_week", "room")
     search_fields = ("class_group__name", "teacher__staff_id")

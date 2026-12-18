@@ -47,7 +47,7 @@
             <thead><tr><th class="period">Period / time</th>{% for day_code, day_name in day_choices %}<th>{{ day_name }}</th>{% endfor %}</tr></thead>
             <tbody>{% for row in preview_rows %}<tr>
                 <th class="period">{{ row.period.name }}<div class="time">{{ row.period.start_time|time:"g:i A" }}–{{ row.period.end_time|time:"g:i A" }}</div></th>
-                {% for cell in row.cells %}<td>{% if cell.slots %}{% for slot in cell.slots %}<div class="lesson">{{ slot.class_group.display_name }}</div><div>{{ slot.teaching_assignment.class_subject.subject.name }}</div><div class="muted">{{ slot.teacher.user.get_full_name|default:slot.teacher.user.username }}</div>{% endfor %}{% elif cell.activity %}<div class="activity">{{ cell.activity }}</div>{% elif cell.in_scope %}<span class="muted">Open</span>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
+                {% for cell in row.cells %}<td>{% if cell.slots %}{% for slot in cell.slots %}<div class="lesson">{{ slot.class_group.display_name }}</div><div>{{ slot.class_subject.subject.name }}</div><div class="muted">{% if slot.teacher_id %}{{ slot.teacher.user.get_full_name|default:slot.teacher.user.username }}{% else %}Teacher to be assigned{% endif %}</div>{% endfor %}{% elif cell.activity %}<div class="activity">{{ cell.activity }}</div>{% elif cell.in_scope %}<span class="muted">Open</span>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
             </tr>{% endfor %}</tbody>
         </table>
         {% else %}<p class="subtitle">No periods have been generated for this curriculum yet.</p>{% endif %}
@@ -58,7 +58,7 @@
             <thead><tr><th class="period">Period / time</th>{% for day_code, day_name in days %}<th>{{ day_name }}</th>{% endfor %}</tr></thead>
             <tbody>{% for row in schedule_rows %}<tr>
                 <th class="period">{{ row.name }}<div class="time">{{ row.start_time|time:"g:i A" }}–{{ row.end_time|time:"g:i A" }}</div></th>
-                {% for cell in row.cells %}<td>{% if cell.slot %}<div class="lesson">{{ cell.slot.class_group.display_name }}</div><div>{{ cell.slot.teaching_assignment.class_subject.subject.name }}</div>{% for activity in cell.activities %}<div class="activity">{{ activity }}</div>{% endfor %}{% else %}{% for activity in cell.activities %}<div class="activity">{{ activity }}</div>{% endfor %}{% endif %}</td>{% endfor %}
+                {% for cell in row.cells %}<td>{% if cell.slot %}<div class="lesson">{{ cell.slot.class_group.display_name }}</div><div>{{ cell.slot.class_subject.subject.name }}</div>{% for activity in cell.activities %}<div class="activity">{{ activity }}</div>{% endfor %}{% else %}{% for activity in cell.activities %}<div class="activity">{{ activity }}</div>{% endfor %}{% endif %}</td>{% endfor %}
             </tr>{% endfor %}</tbody>
         </table>
         {% else %}<p class="subtitle">No school periods are configured yet.</p>{% endif %}

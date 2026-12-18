@@ -835,6 +835,10 @@ class ClassSubject(models.Model):
     subject = models.ForeignKey(
         Subject, on_delete=models.CASCADE, related_name="class_subjects"
     )
+    weekly_lessons = models.PositiveSmallIntegerField(default=0)
+    double_lessons_per_week = models.PositiveSmallIntegerField(default=0)
+    is_compulsory = models.BooleanField(default=True)
+    elective_group = models.CharField(max_length=40, blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -2773,7 +2777,11 @@ class TimetableSlot(models.Model):
         SATURDAY = "SAT", "Saturday"
 
     teaching_assignment = models.ForeignKey(
-        TeachingAssignment, on_delete=models.CASCADE, related_name="timetable_slots"
+        TeachingAssignment, on_delete=models.SET_NULL, related_name="timetable_slots",
+        blank=True, null=True,
+    )
+    class_subject = models.ForeignKey(
+        ClassSubject, on_delete=models.CASCADE, related_name="timetable_slots",
     )
     room = models.ForeignKey(
         Room, on_delete=models.SET_NULL, related_name="timetable_slots", blank=True, null=True
@@ -2785,7 +2793,8 @@ class TimetableSlot(models.Model):
     # Never set these directly; save() derives them every time.
     term = models.ForeignKey(Term, on_delete=models.CASCADE, related_name="timetable_slots", editable=False)
     teacher = models.ForeignKey(
-        Staff, on_delete=models.CASCADE, related_name="timetable_slots", editable=False
+        Staff, on_delete=models.CASCADE, related_name="timetable_slots",
+        editable=False, blank=True, null=True,
     )
     class_group = models.ForeignKey(
         Class, on_delete=models.CASCADE, related_name="timetable_slots", editable=False
@@ -2807,18 +2816,22 @@ class TimetableSlot(models.Model):
                 name="uniq_room_timetable_slot",
             ),
             models.UniqueConstraint(
-                fields=["class_group", "term", "day_of_week", "period"],
-                name="uniq_class_timetable_slot",
+                fields=["class_subject", "term", "day_of_week", "period"],
+                name="uniq_class_subject_timetable_slot",
             ),
         ]
 
     def __str__(self) -> str:
-        return f"{self.class_group} - {self.teaching_assignment.class_subject.subject} - {self.get_day_of_week_display()} {self.period}"
+        return f"{self.class_group} - {self.class_subject.subject} - {self.get_day_of_week_display()} {self.period}"
 
     def save(self, *args, **kwargs):
-        self.term = self.teaching_assignment.term
-        self.teacher = self.teaching_assignment.teacher
-        self.class_group = self.teaching_assignment.class_subject.class_group
+        if self.teaching_assignment_id:
+            self.class_subject = self.teaching_assignment.class_subject
+            self.term = self.teaching_assignment.term
+            self.teacher = self.teaching_assignment.teacher
+        else:
+            self.teacher = None
+        self.class_group = self.class_subject.class_group
         super().save(*args, **kwargs)
 
 

@@ -104,6 +104,7 @@ ACTIVE_ROLE_VALUES = {
 ACTIVE_ROLE_CHOICES = tuple((value, label) for value, label in User.Role.choices if value in ACTIVE_ROLE_VALUES)
 
 from .services import (
+    attach_teacher_to_scheduled_lessons,
     apply_financial_adjustment,
     change_student_status,
     compute_school_academic_summary,
@@ -153,7 +154,11 @@ from .services import (
     transition_assessment_workflow,
     verify_transcript,
 )
-from .timetable import generate_curriculum_periods
+from .timetable import (
+    generate_curriculum_periods,
+    generate_subject_timetable,
+    populate_curriculum_subjects,
+)
 
 
 def _timetable_pdf_response(request, *, context, filename, title, timetable_kind):
@@ -1989,7 +1994,7 @@ class TeacherTimetableView(TeacherRequiredMixin, TemplateView):
             slots = slots.filter(term=current_term)
         slots = slots.select_related(
             "period", "class_group__curriculum", "room",
-            "teaching_assignment__class_subject__subject",
+            "class_subject__subject",
         ).order_by("day_of_week", "period__order")
         days = list(TimetableSlot.DayOfWeek.choices)
         periods = list(Period.objects.filter(school=staff.school).order_by("start_time", "end_time", "order"))
@@ -3584,7 +3589,15 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
                     teacher_queryset = teacher_queryset.filter(user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
                 teacher = get_object_or_404(teacher_queryset, pk=request.POST.get("teacher_id"))
                 term = get_object_or_404(Term, pk=request.POST.get("term_id"), academic_year__school=school)
-                TeachingAssignment.objects.update_or_create(class_subject=class_subject, term=term, defaults={"teacher": teacher, "is_active": True})
+                with transaction.atomic():
+                    teaching_assignment, _ = TeachingAssignment.objects.update_or_create(
+                        class_subject=class_subject, term=term,
+                        defaults={"teacher": teacher, "is_active": True},
+                    )
+                    attach_teacher_to_scheduled_lessons(
+                        teaching_assignment=teaching_assignment,
+                        assigned_by=request.user, request=request,
+                    )
             elif action == "enroll_student":
                 student = get_object_or_404(Student, pk=request.POST.get("student_id"), school=school)
                 class_subject = get_object_or_404(ClassSubject, pk=request.POST.get("class_subject_id"), class_group__school=school)
@@ -4099,9 +4112,15 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
             assignments = assignments.filter(term=selected_term)
         if request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}:
             assignments = assignments.filter(teacher__user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
+        class_subjects = ClassSubject.objects.filter(
+            class_group__school=school, class_group__curriculum=selected_curriculum,
+            is_active=True,
+        ).select_related("class_group", "subject").order_by(
+            "class_group__level_order", "class_group__name", "subject__name",
+        ) if school and selected_curriculum else ClassSubject.objects.none()
         slots = TimetableSlot.objects.filter(
             term=selected_term, term__academic_year__school=school,
-        ).select_related("period", "class_group__curriculum", "teacher__user", "teaching_assignment__class_subject__subject", "term") if school and selected_term else TimetableSlot.objects.none()
+        ).select_related("period", "class_group__curriculum", "teacher__user", "class_subject__subject", "teaching_assignment", "term") if school and selected_term else TimetableSlot.objects.none()
         curriculum_slots = slots.filter(class_group__curriculum=selected_curriculum) if selected_curriculum else TimetableSlot.objects.none()
         slots_by_period_day = {}
         for slot in curriculum_slots:
@@ -4121,6 +4140,7 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
         rooms = Room.objects.filter(school=school, is_active=True) if school else Room.objects.none()
         return {
             "school": school, "periods": periods, "assignments": assignments,
+            "class_subjects": class_subjects,
             "slots": slots, "rooms": rooms, "day_choices": TimetableSlot.DayOfWeek.choices,
             "curricula": curricula, "selected_curriculum": selected_curriculum,
             "selected_curriculum_id": curriculum_id,
@@ -4142,6 +4162,20 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
                     school=school, is_active=True,
                 )
                 generate_curriculum_periods(curriculum=curriculum)
+            elif action == "populate_subject_timetable":
+                curriculum = get_object_or_404(
+                    Curriculum, pk=request.POST.get("curriculum_id"),
+                    school=school, is_active=True,
+                )
+                term = get_object_or_404(
+                    Term, pk=request.POST.get("term_id"),
+                    academic_year__school=school,
+                )
+                populate_curriculum_subjects(curriculum=curriculum)
+                generate_subject_timetable(
+                    curriculum=curriculum, term=term, created_by=request.user,
+                    request=request,
+                )
             elif action == "delete_period":
                 period = get_object_or_404(
                     Period, pk=request.POST.get("period_id"), school=school,
@@ -4164,17 +4198,15 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
                     description=f"Removed timetable slot: {description}",
                 )
             elif action == "add_slot":
-                assignment_queryset = TeachingAssignment.objects.filter(
-                    class_subject__class_group__school=school, is_active=True,
-                )
-                if request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}:
-                    assignment_queryset = assignment_queryset.filter(
-                        teacher__user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER],
-                    )
-                assignment = get_object_or_404(assignment_queryset, pk=request.POST.get("assignment_id"))
                 curriculum_id = request.POST.get("curriculum_id", "").strip()
-                if not curriculum_id or str(assignment.class_subject.class_group.curriculum_id) != curriculum_id:
-                    raise ValueError("Select the curriculum that owns this class assignment.")
+                class_subject = get_object_or_404(
+                    ClassSubject.objects.select_related("class_group"),
+                    pk=request.POST.get("class_subject_id"),
+                    class_group__school=school, is_active=True,
+                )
+                term = get_object_or_404(Term, pk=request.POST.get("term_id"), academic_year__school=school)
+                if not curriculum_id or str(class_subject.class_group.curriculum_id) != curriculum_id:
+                    raise ValueError("Select the curriculum that owns this class subject.")
                 period = get_object_or_404(
                     Period, pk=request.POST.get("period_id"), school=school,
                     curriculum_id=curriculum_id, is_break=False,
@@ -4182,8 +4214,12 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
                 room = Room.objects.filter(pk=request.POST.get("room_id"), school=school).first() if request.POST.get("room_id") else None
                 if request.POST.get("room_id") and room is None:
                     raise ValueError("Select a room belonging to this school.")
+                assignment = TeachingAssignment.objects.filter(
+                    class_subject=class_subject, term=term, is_active=True,
+                ).select_related("teacher").first()
                 create_timetable_slot(
-                    teaching_assignment=assignment, period=period, room=room,
+                    teaching_assignment=assignment, class_subject=class_subject,
+                    term=term, period=period, room=room,
                     day_of_week=request.POST.get("day_of_week"),
                     created_by=request.user, request=request,
                 )
