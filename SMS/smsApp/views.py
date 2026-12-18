@@ -4039,6 +4039,17 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
         curricula = Curriculum.objects.filter(school=school, is_active=True).order_by("name") if school else Curriculum.objects.none()
         curriculum_id = request.GET.get("curriculum_id", "").strip()
         selected_curriculum = curricula.filter(pk=curriculum_id).first() if curriculum_id.isdigit() else curricula.first()
+        terms = Term.objects.filter(academic_year__school=school).select_related(
+            "academic_year",
+        ).order_by("-academic_year__start_date", "term_number") if school else Term.objects.none()
+        term_id = request.GET.get("term_id", "").strip()
+        selected_term = terms.filter(pk=term_id).first() if term_id.isdigit() else None
+        if selected_term is None and school:
+            selected_term = terms.filter(
+                academic_year__is_current=True, is_current=True,
+            ).first() or terms.first()
+        if selected_term:
+            term_id = str(selected_term.pk)
         periods = Period.objects.filter(
             school=school, curriculum=selected_curriculum,
         ).annotate(slot_count=Count("timetable_slots")).order_by("order") if school and selected_curriculum else Period.objects.none()
@@ -4050,17 +4061,37 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
             curriculum_id = str(selected_curriculum.pk)
         else:
             curriculum_id = ""
+        if selected_term:
+            assignments = assignments.filter(term=selected_term)
         if request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}:
             assignments = assignments.filter(teacher__user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
         slots = TimetableSlot.objects.filter(
-            term__academic_year__school=school
-        ).select_related("period", "class_group__curriculum", "teacher__user", "teaching_assignment__class_subject__subject", "term") if school else TimetableSlot.objects.none()
+            term=selected_term, term__academic_year__school=school,
+        ).select_related("period", "class_group__curriculum", "teacher__user", "teaching_assignment__class_subject__subject", "term") if school and selected_term else TimetableSlot.objects.none()
+        curriculum_slots = slots.filter(class_group__curriculum=selected_curriculum) if selected_curriculum else TimetableSlot.objects.none()
+        slots_by_period_day = {}
+        for slot in curriculum_slots:
+            slots_by_period_day.setdefault((slot.period_id, slot.day_of_week), []).append(slot)
+        days = list(TimetableSlot.DayOfWeek.choices)
+        preview_rows = [{
+            "period": period,
+            "cells": [{
+                "day": day_code,
+                "slots": slots_by_period_day.get((period.pk, day_code), []),
+                "activity": period.name if period.is_break and (
+                    not period.days_of_week or day_code in period.days_of_week
+                ) else "",
+                "in_scope": not period.days_of_week or day_code in period.days_of_week,
+            } for day_code, _ in days],
+        } for period in periods]
         rooms = Room.objects.filter(school=school, is_active=True) if school else Room.objects.none()
         return render(request, self.template_name, {
             "school": school, "periods": periods, "assignments": assignments,
             "slots": slots, "rooms": rooms, "day_choices": TimetableSlot.DayOfWeek.choices,
             "curricula": curricula, "selected_curriculum": selected_curriculum,
             "selected_curriculum_id": curriculum_id,
+            "terms": terms, "selected_term": selected_term, "selected_term_id": term_id,
+            "preview_rows": preview_rows,
             "active": self.active_nav,
         })
 
@@ -4127,8 +4158,14 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
             return HttpResponseForbidden(str(exc))
         redirect_url = reverse("dashboard:principal_timetable")
         curriculum_id = request.POST.get("curriculum_id", "")
+        query = {}
         if curriculum_id.isdigit() and Curriculum.objects.filter(pk=curriculum_id, school=school).exists():
-            redirect_url += "?" + urlencode({"curriculum_id": curriculum_id})
+            query["curriculum_id"] = curriculum_id
+        term_id = request.POST.get("term_id", "")
+        if term_id.isdigit() and Term.objects.filter(pk=term_id, academic_year__school=school).exists():
+            query["term_id"] = term_id
+        if query:
+            redirect_url += "?" + urlencode(query)
         return redirect(redirect_url)
 
 

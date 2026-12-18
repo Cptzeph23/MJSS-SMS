@@ -6,24 +6,25 @@
 <p class="text-muted mb-3">Generate a separate calculated timeline for each curriculum, then assign teachers. Teacher and room clashes are checked across all curricula.</p>
 
 <form method="get" class="card sms-stat-card p-3 mb-4 row g-2 align-items-end">
-    <div class="col-md-6"><label class="form-label" for="timetable-curriculum">Curriculum</label>
+    <div class="col-md-5"><label class="form-label" for="timetable-curriculum">Curriculum</label>
         <select id="timetable-curriculum" name="curriculum_id" class="form-select" required onchange="this.form.submit()">
             {% for curriculum in curricula %}<option value="{{ curriculum.pk }}" {% if selected_curriculum.pk == curriculum.pk %}selected{% endif %}>{{ curriculum.name }} ({{ curriculum.code }})</option>{% endfor %}
         </select>
     </div>
-    <div class="col-md-6"><span class="small text-muted">CBE and 8-4-4 use 40-minute lessons and the documented breaks. IGCSE uses 60-minute lessons, a 30-minute break, and its fixed lunch.</span></div>
+    <div class="col-md-4"><label class="form-label" for="timetable-term">Term</label><select id="timetable-term" name="term_id" class="form-select" onchange="this.form.submit()">{% for term in terms %}<option value="{{ term.pk }}" {% if selected_term.pk == term.pk %}selected{% endif %}>{{ term.academic_year.name }} · {{ term.name }}</option>{% endfor %}</select></div>
+    <div class="col-md-3"><span class="small text-muted">Choose a curriculum timeline and term to preview.</span></div>
 </form>
 
 <div class="card sms-stat-card p-3 mb-4">
     <h5>Calculate {{ selected_curriculum.name|default:"curriculum" }} timetable</h5>
     <p class="small text-muted">Assembly is Monday, Wednesday, and Friday, 7:00–7:40 AM. Clubs are Thursday (except Form 4); games are Friday. Full lessons take priority, so activities shift later where required and keep their documented duration. CBE and 8-4-4 finish lessons by 4:00 PM; IGCSE finishes at 4:30 PM. With the document durations, clubs run 4:00–9:05 PM (IGCSE 4:30–9:35 PM) and games run 4:00–6:20 PM (IGCSE 4:30–6:50 PM).</p>
-    {% if selected_curriculum %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="generate_curriculum_periods"><input type="hidden" name="curriculum_id" value="{{ selected_curriculum_id }}"><button class="btn btn-primary">Generate {{ selected_curriculum.name }} periods</button></form>{% else %}<p class="text-muted mb-0">Add an active curriculum in Academic Configuration first.</p>{% endif %}
+    {% if selected_curriculum %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="generate_curriculum_periods"><input type="hidden" name="curriculum_id" value="{{ selected_curriculum_id }}"><input type="hidden" name="term_id" value="{{ selected_term_id }}"><button class="btn btn-primary">Generate {{ selected_curriculum.name }} periods</button></form>{% else %}<p class="text-muted mb-0">Add an active curriculum in Academic Configuration first.</p>{% endif %}
 </div>
 
 <div class="card sms-stat-card p-3 mb-4">
     <h5>Assign lesson{% if selected_curriculum %} — {{ selected_curriculum.name }}{% endif %}</h5>
     {% if selected_curriculum %}
-    <form method="post" class="row g-2 align-items-end">{% csrf_token %}<input type="hidden" name="action" value="add_slot"><input type="hidden" name="curriculum_id" value="{{ selected_curriculum_id }}">
+    <form method="post" class="row g-2 align-items-end">{% csrf_token %}<input type="hidden" name="action" value="add_slot"><input type="hidden" name="curriculum_id" value="{{ selected_curriculum_id }}"><input type="hidden" name="term_id" value="{{ selected_term_id }}">
         <div class="col-md-4"><label class="small">Teacher / class / subject</label><select name="assignment_id" class="form-select" required><option value="">Select assignment</option>{% for assignment in assignments %}<option value="{{ assignment.pk }}">{{ assignment.teacher.user.get_full_name|default:assignment.teacher.user.username }} — {{ assignment.class_subject.class_group.display_name }} — {{ assignment.class_subject.subject.name }} — {{ assignment.term }}</option>{% endfor %}</select></div>
         <div class="col-md-2"><label class="small">Day</label><select id="lesson-day" name="day_of_week" class="form-select" required>{% for value,label in day_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
         <div class="col-md-3"><label class="small">Period</label><select id="lesson-period" name="period_id" class="form-select" required><option value="">Select period</option>{% for period in periods %}{% if not period.is_break %}<option value="{{ period.pk }}" data-days="{{ period.days_of_week|join:',' }}">{{ period.name }} ({{ period.start_time|time:"g:i A" }}–{{ period.end_time|time:"g:i A" }})</option>{% endif %}{% endfor %}</select></div>
@@ -33,9 +34,32 @@
     {% else %}<p class="text-muted mb-0">Add an active curriculum in Academic Configuration before scheduling lessons.</p>{% endif %}
 </div>
 
-<div class="card sms-stat-card p-3 mb-4"><h5>{{ selected_curriculum.name|default:"Curriculum" }} periods</h5><div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>Order</th><th>Days</th><th>Time</th><th>Period / activity</th><th>Type</th><th></th></tr></thead><tbody>{% for period in periods %}<tr><td>{{ period.order }}</td><td>{{ period.days_of_week|join:", " }}</td><td>{{ period.start_time|time:"g:i A" }}–{{ period.end_time|time:"g:i A" }}</td><td>{{ period.name }}</td><td>{% if period.is_break %}Activity / break{% else %}Lesson{% endif %}</td><td>{% if not period.slot_count %}<form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="delete_period"><input type="hidden" name="period_id" value="{{ period.pk }}"><input type="hidden" name="curriculum_id" value="{{ selected_curriculum_id }}"><button class="btn btn-sm btn-outline-danger">Remove</button></form>{% endif %}</td></tr>{% empty %}<tr><td colspan="6" class="text-muted">Generate the timetable for this curriculum to create periods.</td></tr>{% endfor %}</tbody></table></div></div>
+<div class="card sms-stat-card p-3 mb-4">
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+        <div><h5 class="mb-1">{{ selected_curriculum.name|default:"Curriculum" }} weekly timetable preview</h5>
+            {% if selected_term %}<p class="small text-muted mb-0">{{ selected_term.academic_year.name }} · {{ selected_term.name }}</p>{% endif %}
+        </div>
+        <span class="badge text-bg-light">Activities, breaks, open periods, and assigned lessons</span>
+    </div>
+    {% if preview_rows %}
+    <div class="table-responsive"><table class="table table-bordered table-sm align-middle text-center mb-0">
+        <thead class="table-light"><tr><th class="text-start">Period / time</th>{% for day_code, day_name in day_choices %}<th>{{ day_name }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for row in preview_rows %}<tr>
+            <th class="text-start text-nowrap {% if row.period.is_break %}table-warning{% endif %}">{{ row.period.name }}<div class="small fw-normal text-muted">{{ row.period.start_time|time:"g:i A" }}–{{ row.period.end_time|time:"g:i A" }}</div></th>
+            {% for cell in row.cells %}<td style="min-width:125px;min-height:58px">
+                {% if cell.slots %}{% for slot in cell.slots %}<div class="fw-semibold">{{ slot.class_group.display_name }}</div><div class="small">{{ slot.teaching_assignment.class_subject.subject.name }}</div><div class="small text-muted">{{ slot.teacher.user.get_full_name|default:slot.teacher.user.username }}</div>{% endfor %}
+                {% elif cell.activity %}<span class="badge text-bg-warning">{{ cell.activity }}</span>
+                {% elif cell.in_scope %}<span class="small text-muted">Open</span>
+                {% else %}<span class="small text-muted">—</span>{% endif %}
+            </td>{% endfor %}
+        </tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}<p class="text-muted mb-0">Generate this curriculum’s periods to preview its weekly timetable.</p>{% endif %}
+</div>
 
-<div class="card sms-stat-card p-3"><h5>Scheduled lessons across all curricula</h5><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Day</th><th>Time</th><th>Teacher</th><th>Curriculum / class</th><th>Subject</th><th>Room</th><th></th></tr></thead><tbody>{% for slot in slots %}<tr><td>{{ slot.get_day_of_week_display }}</td><td>{{ slot.period.start_time|time:"g:i A" }}–{{ slot.period.end_time|time:"g:i A" }}</td><td>{{ slot.teacher.user.get_full_name|default:slot.teacher.user.username }}</td><td>{{ slot.class_group.display_name }}</td><td>{{ slot.teaching_assignment.class_subject.subject.name }}</td><td>{{ slot.room|default:"—" }}</td><td><form method="post">{% csrf_token %}<input type="hidden" name="action" value="delete_slot"><input type="hidden" name="slot_id" value="{{ slot.pk }}"><input type="hidden" name="curriculum_id" value="{{ selected_curriculum_id }}"><button class="btn btn-sm btn-outline-danger">Remove</button></form></td></tr>{% empty %}<tr><td colspan="7" class="text-muted">No lessons scheduled.</td></tr>{% endfor %}</tbody></table></div></div>
+<div class="card sms-stat-card p-3 mb-4"><h5>{{ selected_curriculum.name|default:"Curriculum" }} periods</h5><div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>Order</th><th>Days</th><th>Time</th><th>Period / activity</th><th>Type</th><th></th></tr></thead><tbody>{% for period in periods %}<tr><td>{{ period.order }}</td><td>{{ period.days_of_week|join:", " }}</td><td>{{ period.start_time|time:"g:i A" }}–{{ period.end_time|time:"g:i A" }}</td><td>{{ period.name }}</td><td>{% if period.is_break %}Activity / break{% else %}Lesson{% endif %}</td><td>{% if not period.slot_count %}<form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="delete_period"><input type="hidden" name="period_id" value="{{ period.pk }}"><input type="hidden" name="curriculum_id" value="{{ selected_curriculum_id }}"><input type="hidden" name="term_id" value="{{ selected_term_id }}"><button class="btn btn-sm btn-outline-danger">Remove</button></form>{% endif %}</td></tr>{% empty %}<tr><td colspan="6" class="text-muted">Generate the timetable for this curriculum to create periods.</td></tr>{% endfor %}</tbody></table></div></div>
+
+<div class="card sms-stat-card p-3"><h5>Scheduled lessons across all curricula</h5><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Day</th><th>Time</th><th>Teacher</th><th>Curriculum / class</th><th>Subject</th><th>Room</th><th></th></tr></thead><tbody>{% for slot in slots %}<tr><td>{{ slot.get_day_of_week_display }}</td><td>{{ slot.period.start_time|time:"g:i A" }}–{{ slot.period.end_time|time:"g:i A" }}</td><td>{{ slot.teacher.user.get_full_name|default:slot.teacher.user.username }}</td><td>{{ slot.class_group.display_name }}</td><td>{{ slot.teaching_assignment.class_subject.subject.name }}</td><td>{{ slot.room|default:"—" }}</td><td><form method="post">{% csrf_token %}<input type="hidden" name="action" value="delete_slot"><input type="hidden" name="slot_id" value="{{ slot.pk }}"><input type="hidden" name="curriculum_id" value="{{ selected_curriculum_id }}"><input type="hidden" name="term_id" value="{{ selected_term_id }}"><button class="btn btn-sm btn-outline-danger">Remove</button></form></td></tr>{% empty %}<tr><td colspan="7" class="text-muted">No lessons scheduled.</td></tr>{% endfor %}</tbody></table></div></div>
 <script>
 (() => {
     const periodSelect = document.getElementById("lesson-period");
