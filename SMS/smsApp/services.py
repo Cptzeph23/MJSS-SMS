@@ -2438,6 +2438,10 @@ def create_timetable_slot(
         raise ValueError("The teacher, class, and term must belong to the same school.")
     if period.school_id != class_group.school_id:
         raise ValueError("The selected period must belong to the class's school.")
+    if period.curriculum_id and period.curriculum_id != class_group.curriculum_id:
+        raise ValueError("The selected period belongs to a different curriculum.")
+    if period.days_of_week and day_of_week not in period.days_of_week:
+        raise ValueError("The selected period is not scheduled on that day.")
     if period.is_break:
         raise ValueError("Lessons cannot be assigned during a break or school activity.")
     if room is not None and room.school_id != class_group.school_id:

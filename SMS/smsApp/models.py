@@ -2728,17 +2728,30 @@ class Period(models.Model):
     scheduling without deleting them from the daily structure display."""
 
     school = models.ForeignKey(School, on_delete=models.CASCADE, related_name="periods")
+    curriculum = models.ForeignKey(
+        Curriculum, on_delete=models.SET_NULL, related_name="timetable_periods",
+        blank=True, null=True,
+    )
     name = models.CharField(max_length=50)
     start_time = models.TimeField()
     end_time = models.TimeField()
     order = models.PositiveIntegerField(default=0)
     is_break = models.BooleanField(default=False)
+    days_of_week = models.JSONField(default=list, blank=True)
 
     class Meta:
         db_table = "periods"
-        ordering = ["school", "order"]
+        ordering = ["school", "curriculum__name", "order"]
         constraints = [
-            models.UniqueConstraint(fields=["school", "name"], name="uniq_period_name_per_school"),
+            models.UniqueConstraint(
+                fields=["school", "name"], condition=models.Q(curriculum__isnull=True),
+                name="uniq_schoolwide_period_name",
+            ),
+            models.UniqueConstraint(
+                fields=["school", "curriculum", "name"],
+                condition=models.Q(curriculum__isnull=False),
+                name="uniq_period_name_per_curriculum",
+            ),
             models.CheckConstraint(
                 condition=models.Q(end_time__gt=models.F("start_time")),
                 name="period_end_after_start",
@@ -2746,7 +2759,8 @@ class Period(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"{self.name} ({self.start_time}-{self.end_time})"
+        curriculum_name = f"{self.curriculum.name}: " if self.curriculum_id else ""
+        return f"{curriculum_name}{self.name} ({self.start_time}-{self.end_time})"
 
 
 class TimetableSlot(models.Model):

@@ -725,8 +725,8 @@ class RoomAdmin(admin.ModelAdmin):
 
 @admin.register(Period)
 class PeriodAdmin(admin.ModelAdmin):
-    list_display = ("name", "school", "start_time", "end_time", "order", "is_break")
-    list_filter = ("school", "is_break")
+    list_display = ("name", "school", "curriculum", "start_time", "end_time", "order", "is_break")
+    list_filter = ("school", "curriculum", "is_break")
     search_fields = ("name",)
 
 

@@ -152,6 +152,7 @@ from .services import (
     transition_assessment_workflow,
     verify_transcript,
 )
+from .timetable import generate_curriculum_periods
 
 
 class SchoolLogoView(View):
@@ -1972,15 +1973,40 @@ class TeacherTimetableView(TeacherRequiredMixin, TemplateView):
             "teaching_assignment__class_subject__subject",
         ).order_by("day_of_week", "period__order")
         days = list(TimetableSlot.DayOfWeek.choices)
-        periods = list(Period.objects.filter(school=staff.school).order_by("order", "start_time"))
-        slots_by_day_period = {(slot.day_of_week, slot.period_id): slot for slot in slots}
-        schedule_rows = [
-            {"period": period, "cells": [
-                {"day": day_code, "slot": slots_by_day_period.get((day_code, period.pk))}
-                for day_code, _ in days
-            ]}
-            for period in periods
-        ]
+        periods = list(Period.objects.filter(school=staff.school).order_by("start_time", "end_time", "order"))
+        periods_by_interval = {}
+        for period in periods:
+            periods_by_interval.setdefault((period.start_time, period.end_time), []).append(period)
+        slots_by_period_day = {}
+        for slot in slots:
+            slots_by_period_day.setdefault((slot.period_id, slot.day_of_week), []).append(slot)
+        schedule_rows = []
+        for (start_time, end_time), interval_periods in periods_by_interval.items():
+            names = list(dict.fromkeys(period.name for period in interval_periods))
+            cells = []
+            for day_code, _ in days:
+                day_slots = [
+                    slot
+                    for period in interval_periods
+                    for slot in slots_by_period_day.get((period.pk, day_code), [])
+                ]
+                activities = list(dict.fromkeys(
+                    period.name
+                    for period in interval_periods
+                    if period.is_break and (not period.days_of_week or day_code in period.days_of_week)
+                ))
+                cells.append({
+                    "day": day_code,
+                    "slot": day_slots[0] if day_slots else None,
+                    "activities": activities if not day_slots else [],
+                })
+            schedule_rows.append({
+                "name": " / ".join(names),
+                "start_time": start_time,
+                "end_time": end_time,
+                "is_activity": all(period.is_break for period in interval_periods),
+                "cells": cells,
+            })
         context.update({
             "staff": staff, "slots": slots, "days": days, "periods": periods,
             "schedule_rows": schedule_rows, "schedule_term": current_term,
@@ -4013,9 +4039,9 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
         curricula = Curriculum.objects.filter(school=school, is_active=True).order_by("name") if school else Curriculum.objects.none()
         curriculum_id = request.GET.get("curriculum_id", "").strip()
         selected_curriculum = curricula.filter(pk=curriculum_id).first() if curriculum_id.isdigit() else curricula.first()
-        periods = Period.objects.filter(school=school).annotate(
-            slot_count=Count("timetable_slots"),
-        ).order_by("order") if school else Period.objects.none()
+        periods = Period.objects.filter(
+            school=school, curriculum=selected_curriculum,
+        ).annotate(slot_count=Count("timetable_slots")).order_by("order") if school and selected_curriculum else Period.objects.none()
         assignments = TeachingAssignment.objects.filter(
             class_subject__class_group__school=school, is_active=True
         ).select_related("teacher__user", "class_subject__class_group", "class_subject__subject", "term") if school else TeachingAssignment.objects.none()
@@ -4042,63 +4068,33 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
         school = self.get_school(request)
         action = request.POST.get("action")
         try:
-            if action == "generate_periods":
-                if TimetableSlot.objects.filter(term__academic_year__school=school).exists():
-                    raise ValueError("Remove or reschedule existing lessons before regenerating the shared school timetable.")
-                start = datetime.time.fromisoformat(request.POST.get("start_time"))
-                end = datetime.time.fromisoformat(request.POST.get("end_time"))
-                lesson_minutes = int(request.POST.get("lesson_minutes"))
-                break_count = int(request.POST.get("break_count") or 0)
-                break_minutes = int(request.POST.get("break_minutes") or 0)
-                if lesson_minutes <= 0 or break_count < 0 or break_minutes < 0:
-                    raise ValueError("Timetable durations must be positive.")
-                start_dt = datetime.datetime.combine(datetime.date.today(), start)
-                end_dt = datetime.datetime.combine(datetime.date.today(), end)
-                total_minutes = int((end_dt - start_dt).total_seconds() // 60)
-                lesson_count = total_minutes // lesson_minutes
-                if lesson_count < 1:
-                    raise ValueError("The school day is shorter than one lesson.")
-                interval = max(1, (lesson_count + break_count) // (break_count + 1))
-                cursor = start_dt
-                order = 1
-                lessons = breaks = 0
-                while cursor + datetime.timedelta(minutes=lesson_minutes) <= end_dt:
-                    lesson_end = cursor + datetime.timedelta(minutes=lesson_minutes)
-                    Period.objects.update_or_create(
-                        school=school, name=f"Period {lessons + 1}",
-                        defaults={"start_time": cursor.time(), "end_time": lesson_end.time(), "order": order, "is_break": False},
-                    )
-                    lessons += 1; order += 1; cursor = lesson_end
-                    if breaks < break_count and lessons % interval == 0 and cursor + datetime.timedelta(minutes=break_minutes) <= end_dt:
-                        break_end = cursor + datetime.timedelta(minutes=break_minutes)
-                        Period.objects.update_or_create(
-                            school=school, name=f"Break {breaks + 1}",
-                            defaults={"start_time": cursor.time(), "end_time": break_end.time(), "order": order, "is_break": True},
-                        )
-                        breaks += 1; order += 1; cursor = break_end
-            elif action == "add_period":
-                name = request.POST.get("name", "").strip()
-                start = datetime.time.fromisoformat(request.POST.get("start_time"))
-                end = datetime.time.fromisoformat(request.POST.get("end_time"))
-                if not name or end <= start:
-                    raise ValueError("Enter a period name and an end time after its start time.")
-                if Period.objects.filter(school=school).filter(
-                    start_time__lt=end, end_time__gt=start,
-                ).exists():
-                    raise ValueError("This period overlaps another schoolwide period. Periods are shared across curricula.")
-                Period.objects.create(
-                    school=school, name=name, start_time=start, end_time=end,
-                    order=0, is_break=request.POST.get("is_break") == "on",
+            if action == "generate_curriculum_periods":
+                curriculum = get_object_or_404(
+                    Curriculum, pk=request.POST.get("curriculum_id"),
+                    school=school, is_active=True,
                 )
-                ordered_periods = list(Period.objects.filter(school=school).order_by("start_time", "end_time", "pk"))
-                for index, scheduled_period in enumerate(ordered_periods, start=1):
-                    scheduled_period.order = index
-                Period.objects.bulk_update(ordered_periods, ["order"])
+                generate_curriculum_periods(curriculum=curriculum)
             elif action == "delete_period":
-                period = get_object_or_404(Period, pk=request.POST.get("period_id"), school=school)
+                period = get_object_or_404(
+                    Period, pk=request.POST.get("period_id"), school=school,
+                    curriculum_id=request.POST.get("curriculum_id"),
+                )
                 if period.timetable_slots.exists():
                     raise ValueError("This period has scheduled lessons. Remove or reschedule them before deleting it.")
                 period.delete()
+            elif action == "delete_slot":
+                slot = get_object_or_404(
+                    TimetableSlot.objects.select_related("class_group", "teacher__user", "period"),
+                    pk=request.POST.get("slot_id"), term__academic_year__school=school,
+                )
+                description = str(slot)
+                slot_id = slot.pk
+                slot.delete()
+                log_audit(
+                    actor=request.user, action=AuditLog.Action.DELETE, request=request,
+                    target_model="TimetableSlot", target_object_id=slot_id,
+                    description=f"Removed timetable slot: {description}",
+                )
             elif action == "add_slot":
                 assignment_queryset = TeachingAssignment.objects.filter(
                     class_subject__class_group__school=school, is_active=True,
@@ -4111,7 +4107,10 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
                 curriculum_id = request.POST.get("curriculum_id", "").strip()
                 if not curriculum_id or str(assignment.class_subject.class_group.curriculum_id) != curriculum_id:
                     raise ValueError("Select the curriculum that owns this class assignment.")
-                period = get_object_or_404(Period, pk=request.POST.get("period_id"), school=school, is_break=False)
+                period = get_object_or_404(
+                    Period, pk=request.POST.get("period_id"), school=school,
+                    curriculum_id=curriculum_id, is_break=False,
+                )
                 room = Room.objects.filter(pk=request.POST.get("room_id"), school=school).first() if request.POST.get("room_id") else None
                 if request.POST.get("room_id") and room is None:
                     raise ValueError("Select a room belonging to this school.")
