@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>{{ pdf_title }}</title>
+    <style>
+        @page { size: A4 landscape; margin: 12mm; }
+        body { font: 9px Arial, sans-serif; color: #20242a; }
+        .school-header { display: table; width: 100%; border-bottom: 2px solid #702238; padding-bottom: 8px; margin-bottom: 10px; }
+        .logo, .school-info { display: table-cell; vertical-align: middle; }
+        .logo { width: 70px; }
+        .logo img { max-width: 58px; max-height: 58px; }
+        .school-info { text-align: center; }
+        .school-info h1 { margin: 0; font-size: 18px; }
+        .school-info p { margin: 3px 0 0; color: #555; }
+        h2 { text-align: center; font-size: 14px; margin: 8px 0 3px; }
+        .subtitle { text-align: center; color: #555; margin: 0 0 10px; }
+        table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        th, td { border: 1px solid #aeb4bb; padding: 5px; vertical-align: top; }
+        th { background: #f0edf0; text-align: center; }
+        th.period { width: 125px; text-align: left; }
+        td { height: 35px; }
+        .time { color: #555; font-size: 8px; margin-top: 3px; }
+        .activity { background: #fff3cd; font-weight: bold; text-align: center; }
+        .lesson { font-weight: bold; }
+        .muted { color: #777; }
+        .footer { position: fixed; bottom: -5mm; left: 0; right: 0; border-top: 1px solid #bbb; padding-top: 4px; color: #666; text-align: center; font-size: 8px; }
+    </style>
+</head>
+<body>
+    <header class="school-header">
+        <div class="logo">{% if school_logo %}<img src="{{ school_logo }}" alt="School logo">{% endif %}</div>
+        <div class="school-info">
+            <h1>{{ school.name }}</h1>
+            {% if school.motto %}<p><i>{{ school.motto }}</i></p>{% endif %}
+            {% if school.address %}<p>{{ school.address }}</p>{% endif %}
+            <p>{{ school.phone_number }}{% if school.email %} · {{ school.email }}{% endif %}{% if school.website %} · {{ school.website }}{% endif %}</p>
+        </div>
+        <div class="logo"></div>
+    </header>
+
+    <h2>{{ pdf_title }}</h2>
+    {% if timetable_kind == "curriculum" %}
+        <p class="subtitle">{{ selected_curriculum.name }} ({{ selected_curriculum.code }}){% if selected_term %} · {{ selected_term.academic_year.name }} · {{ selected_term.name }}{% endif %}</p>
+        {% if preview_rows %}
+        <table>
+            <thead><tr><th class="period">Period / time</th>{% for day_code, day_name in day_choices %}<th>{{ day_name }}</th>{% endfor %}</tr></thead>
+            <tbody>{% for row in preview_rows %}<tr>
+                <th class="period">{{ row.period.name }}<div class="time">{{ row.period.start_time|time:"g:i A" }}–{{ row.period.end_time|time:"g:i A" }}</div></th>
+                {% for cell in row.cells %}<td>{% if cell.slots %}{% for slot in cell.slots %}<div class="lesson">{{ slot.class_group.display_name }}</div><div>{{ slot.teaching_assignment.class_subject.subject.name }}</div><div class="muted">{{ slot.teacher.user.get_full_name|default:slot.teacher.user.username }}</div>{% endfor %}{% elif cell.activity %}<div class="activity">{{ cell.activity }}</div>{% elif cell.in_scope %}<span class="muted">Open</span>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
+            </tr>{% endfor %}</tbody>
+        </table>
+        {% else %}<p class="subtitle">No periods have been generated for this curriculum yet.</p>{% endif %}
+    {% else %}
+        <p class="subtitle">{{ staff.user.get_full_name|default:staff.user.username }} · {{ staff.staff_id }}{% if schedule_term %} · {{ schedule_term.academic_year.name }} · {{ schedule_term.name }}{% endif %}</p>
+        {% if schedule_rows %}
+        <table>
+            <thead><tr><th class="period">Period / time</th>{% for day_code, day_name in days %}<th>{{ day_name }}</th>{% endfor %}</tr></thead>
+            <tbody>{% for row in schedule_rows %}<tr>
+                <th class="period">{{ row.name }}<div class="time">{{ row.start_time|time:"g:i A" }}–{{ row.end_time|time:"g:i A" }}</div></th>
+                {% for cell in row.cells %}<td>{% if cell.slot %}<div class="lesson">{{ cell.slot.class_group.display_name }}</div><div>{{ cell.slot.teaching_assignment.class_subject.subject.name }}</div>{% for activity in cell.activities %}<div class="activity">{{ activity }}</div>{% endfor %}{% else %}{% for activity in cell.activities %}<div class="activity">{{ activity }}</div>{% endfor %}{% endif %}</td>{% endfor %}
+            </tr>{% endfor %}</tbody>
+        </table>
+        {% else %}<p class="subtitle">No school periods are configured yet.</p>{% endif %}
+    {% endif %}
+    <footer class="footer">Generated {{ generated_at|date:"j M Y, g:i A" }} · {{ school.name }}</footer>
+</body>
+</html>

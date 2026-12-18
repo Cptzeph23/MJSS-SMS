@@ -39,7 +39,9 @@
         <div><h5 class="mb-1">{{ selected_curriculum.name|default:"Curriculum" }} weekly timetable preview</h5>
             {% if selected_term %}<p class="small text-muted mb-0">{{ selected_term.academic_year.name }} · {{ selected_term.name }}</p>{% endif %}
         </div>
-        <span class="badge text-bg-light">Activities, breaks, open periods, and assigned lessons</span>
+        <div class="d-flex align-items-center gap-2"><span class="badge text-bg-light">Activities, breaks, open periods, and assigned lessons</span>
+            {% if selected_curriculum %}<a class="btn btn-sm btn-outline-primary" href="{% url 'dashboard:principal_timetable_pdf' %}?curriculum_id={{ selected_curriculum_id }}&amp;term_id={{ selected_term_id }}" target="_blank" rel="noopener"><i class="bi bi-file-earmark-pdf me-1"></i>Preview / print PDF</a>{% endif %}
+        </div>
     </div>
     {% if preview_rows %}
     <div class="table-responsive"><table class="table table-bordered table-sm align-middle text-center mb-0">

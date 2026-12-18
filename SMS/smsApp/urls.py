@@ -83,6 +83,7 @@ urlpatterns = [
         views.TeacherClassRosterView.as_view(), name="teacher_class_roster",
     ),
     path("teacher/timetable/", views.TeacherTimetableView.as_view(), name="teacher_timetable"),
+    path("teacher/timetable/pdf/", views.TeacherTimetablePDFView.as_view(), name="teacher_timetable_pdf"),
     path(
         "teacher/classes/<int:class_subject_id>/attendance/",
         views.TeacherAttendanceView.as_view(), name="teacher_attendance",
@@ -143,6 +144,7 @@ urlpatterns = [
     path("academic-admin/students/import-template/", views.AcademicAdminStudentImportTemplateView.as_view(), name="academic_admin_student_import_template"),
     path("academic-admin/parents/", views.PrincipalParentsView.as_view(), name="principal_parents"),
     path("academic-admin/timetable/", views.PrincipalTimetableView.as_view(), name="principal_timetable"),
+    path("academic-admin/timetable/pdf/", views.PrincipalTimetablePDFView.as_view(), name="principal_timetable_pdf"),
     path(
         "academic-admin/students/<int:student_id>/",
         views.AcademicAdminStudentDetailView.as_view(), name="academic_admin_student_detail",

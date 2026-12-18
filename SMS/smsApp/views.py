@@ -115,6 +115,7 @@ from .services import (
     compute_family_account_summary,
     compute_weighted_average,
     ensure_current_term_invoice_for_student,
+    _school_logo_data_uri,
     correct_attendance_record,
     deactivate_staff,
     decide_leave_request,
@@ -153,6 +154,24 @@ from .services import (
     verify_transcript,
 )
 from .timetable import generate_curriculum_periods
+
+
+def _timetable_pdf_response(request, *, context, filename, title, timetable_kind):
+    from django.template.loader import render_to_string
+    from django.utils.text import slugify
+    from weasyprint import HTML
+
+    context = {
+        **context, "pdf_title": title, "timetable_kind": timetable_kind,
+        "school_logo": _school_logo_data_uri(context.get("school")),
+        "generated_at": timezone.localtime(),
+    }
+    html = render_to_string("reports/timetable.html", context, request=request)
+    pdf = HTML(string=html, base_url=request.build_absolute_uri("/")).write_pdf()
+    safe_filename = slugify(filename) or "school-timetable"
+    response = HttpResponse(pdf, content_type="application/pdf")
+    response["Content-Disposition"] = f'inline; filename="{safe_filename}.pdf"'
+    return response
 
 
 class SchoolLogoView(View):
@@ -2008,10 +2027,25 @@ class TeacherTimetableView(TeacherRequiredMixin, TemplateView):
                 "cells": cells,
             })
         context.update({
-            "staff": staff, "slots": slots, "days": days, "periods": periods,
+            "school": staff.school, "staff": staff, "slots": slots,
+            "days": days, "periods": periods,
             "schedule_rows": schedule_rows, "schedule_term": current_term,
         })
         return context
+
+
+class TeacherTimetablePDFView(TeacherTimetableView):
+    def get(self, request, *args, **kwargs):
+        context = self.get_context_data()
+        staff = context["staff"]
+        term = context.get("schedule_term")
+        term_label = term.name if term else "weekly"
+        return _timetable_pdf_response(
+            request, context=context,
+            filename=f"timetable_{staff.staff_id}_{term_label}",
+            title=f"Teacher Timetable — {staff.user.get_full_name() or staff.user.username}",
+            timetable_kind="teacher",
+        )
 
 
 class TeacherAttendanceView(TeacherRequiredMixin, TemplateView):
@@ -4034,7 +4068,7 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
     active_nav = "timetable"
     deputy_write_allowed = True
 
-    def get(self, request):
+    def get_page_context(self, request):
         school = self.get_school(request)
         curricula = Curriculum.objects.filter(school=school, is_active=True).order_by("name") if school else Curriculum.objects.none()
         curriculum_id = request.GET.get("curriculum_id", "").strip()
@@ -4085,7 +4119,7 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
             } for day_code, _ in days],
         } for period in periods]
         rooms = Room.objects.filter(school=school, is_active=True) if school else Room.objects.none()
-        return render(request, self.template_name, {
+        return {
             "school": school, "periods": periods, "assignments": assignments,
             "slots": slots, "rooms": rooms, "day_choices": TimetableSlot.DayOfWeek.choices,
             "curricula": curricula, "selected_curriculum": selected_curriculum,
@@ -4093,7 +4127,10 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
             "terms": terms, "selected_term": selected_term, "selected_term_id": term_id,
             "preview_rows": preview_rows,
             "active": self.active_nav,
-        })
+        }
+
+    def get(self, request):
+        return render(request, self.template_name, self.get_page_context(request))
 
     def post(self, request):
         school = self.get_school(request)
@@ -4167,6 +4204,26 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
         if query:
             redirect_url += "?" + urlencode(query)
         return redirect(redirect_url)
+
+
+class PrincipalTimetablePDFView(PrincipalTimetableView):
+    http_method_names = ["get", "head", "options"]
+
+    def get(self, request):
+        context = self.get_page_context(request)
+        curriculum = context.get("selected_curriculum")
+        term = context.get("selected_term")
+        title = "School Timetable"
+        if curriculum:
+            title += f" — {curriculum.name}"
+        if term:
+            title += f" — {term.academic_year.name} {term.name}"
+        return _timetable_pdf_response(
+            request, context=context,
+            filename=f"school_timetable_{curriculum.code if curriculum else 'all'}_{term.name if term else 'all-terms'}",
+            title=title,
+            timetable_kind="curriculum",
+        )
 
 
 class AcademicAdminStudentDetailView(AcademicAdminRequiredMixin, View):
