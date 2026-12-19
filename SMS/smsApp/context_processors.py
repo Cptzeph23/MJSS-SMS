@@ -32,9 +32,9 @@ def _school_for_request(request):
         return tenant_school
 
     selected_id = request.session.get("selected_school_id")
-    if request.user.is_superuser and selected_id:
+    if (request.user.is_superuser or request.user.role == User.Role.SUPER_ADMIN) and selected_id:
         return School.objects.filter(pk=selected_id, is_active=True).first()
-    if request.user.is_superuser:
+    if request.user.is_superuser or request.user.role == User.Role.SUPER_ADMIN:
         return None
 
     # Use role-based lookup (only check the ONE matching profile)

@@ -37,7 +37,7 @@ class IsParent(RoleIn):
 
 
 class IsTeacher(RoleIn):
-    allowed_roles = [User.Role.TEACHER, User.Role.CLASS_TEACHER]
+    allowed_roles = [User.Role.TEACHER]
 
 
 class IsAcademicStaff(RoleIn):
@@ -46,6 +46,6 @@ class IsAcademicStaff(RoleIn):
     teachers, and class teachers all need read access to."""
 
     allowed_roles = [
-        User.Role.SUPER_ADMIN, User.Role.ACADEMIC_ADMIN, User.Role.TEACHER,
-        User.Role.CLASS_TEACHER, User.Role.EXAM_OFFICER,
+        User.Role.SUPER_ADMIN, User.Role.MANAGER, User.Role.PRINCIPAL,
+        User.Role.TEACHER,
     ]

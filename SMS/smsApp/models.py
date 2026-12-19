@@ -37,17 +37,10 @@ class User(AbstractUser):
     class Role(models.TextChoices):
         SUPER_ADMIN = "SUPER_ADMIN", "Super Admin"
         MANAGER = "MANAGER", "Manager"
+        FINANCE_MANAGER = "FINANCE_MANAGER", "Finance Manager"
         PRINCIPAL = "PRINCIPAL", "Principal"
         DEPUTY_PRINCIPAL = "DEPUTY_PRINCIPAL", "Deputy Principal"
-        STAFF_ADMIN = "STAFF_ADMIN", "Staff Admin"
-        ACADEMIC_ADMIN = "ACADEMIC_ADMIN", "Academic Admin"
-        FINANCE_ADMIN = "FINANCE_ADMIN", "Finance Admin"
         TEACHER = "TEACHER", "Teacher/Lecturer"
-        EXAM_OFFICER = "EXAM_OFFICER", "Examination Officer"
-        CLASS_TEACHER = "CLASS_TEACHER", "Class Teacher"
-        DEPARTMENT_HEAD = "DEPARTMENT_HEAD", "Department Head"
-        ACCOUNTANT = "ACCOUNTANT", "Accountant/Finance Officer"
-        LIBRARIAN = "LIBRARIAN", "Librarian"
         STUDENT = "STUDENT", "Student"
         PARENT = "PARENT", "Parent/Guardian"
 
@@ -91,6 +84,21 @@ class User(AbstractUser):
         if self.is_superuser:
             self.role = self.Role.SUPER_ADMIN
         super().save(*args, **kwargs)
+
+
+ASSIGNABLE_USER_ROLE_VALUES = frozenset({
+    User.Role.SUPER_ADMIN,
+    User.Role.MANAGER,
+    User.Role.FINANCE_MANAGER,
+    User.Role.PRINCIPAL,
+    User.Role.DEPUTY_PRINCIPAL,
+    User.Role.TEACHER,
+    User.Role.STUDENT,
+    User.Role.PARENT,
+})
+ASSIGNABLE_USER_ROLE_CHOICES = tuple(
+    choice for choice in User.Role.choices if choice[0] in ASSIGNABLE_USER_ROLE_VALUES
+)
 
 
 # =============================================================================
@@ -231,7 +239,7 @@ class Department(models.Model):
     head = models.ForeignKey(
         "smsApp.User", on_delete=models.SET_NULL, related_name="departments_headed",
         blank=True, null=True,
-        limit_choices_to={"role__in": ["DEPARTMENT_HEAD", "TEACHER", "STAFF_ADMIN"]},
+        limit_choices_to={"role__in": ["MANAGER", "PRINCIPAL", "DEPUTY_PRINCIPAL", "TEACHER"]},
     )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -381,7 +389,7 @@ class Class(models.Model):
     class_teacher = models.ForeignKey(
         "smsApp.User", on_delete=models.SET_NULL, related_name="classes_led",
         blank=True, null=True,
-        limit_choices_to={"role__in": ["CLASS_TEACHER", "TEACHER"]},
+        limit_choices_to={"role": "TEACHER"},
     )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -606,9 +614,8 @@ class Staff(models.Model):
         "smsApp.User", on_delete=models.CASCADE, related_name="staff_profile",
         limit_choices_to={
             "role__in": [
-                "STAFF_ADMIN", "ACADEMIC_ADMIN", "FINANCE_ADMIN", "MANAGER", "PRINCIPAL", "TEACHER",
-                "EXAM_OFFICER", "CLASS_TEACHER", "DEPARTMENT_HEAD",
-                "ACCOUNTANT", "LIBRARIAN",
+                "MANAGER", "FINANCE_MANAGER", "PRINCIPAL",
+                "DEPUTY_PRINCIPAL", "TEACHER",
             ]
         },
     )

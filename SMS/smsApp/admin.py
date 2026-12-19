@@ -79,6 +79,7 @@ from .models import (
     Transcript,
     TranscriptEntry,
     User,
+    ASSIGNABLE_USER_ROLE_CHOICES,
 )
 
 
@@ -90,6 +91,11 @@ class UserAdmin(DjangoUserAdmin):
     fieldsets = DjangoUserAdmin.fieldsets + (
         ("SMS Profile", {"fields": ("role", "phone_number", "is_locked")}),
     )
+
+    def formfield_for_choice_field(self, db_field, request, **kwargs):
+        if db_field.name == "role":
+            kwargs["choices"] = ASSIGNABLE_USER_ROLE_CHOICES
+        return super().formfield_for_choice_field(db_field, request, **kwargs)
 
 
 @admin.register(School)

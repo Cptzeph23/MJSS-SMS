@@ -24,7 +24,7 @@
                 <td>{{ lr.reason|default:"—" }}</td>
                 <td><span class="badge bg-secondary">{{ lr.get_status_display }}</span></td>
                 <td class="text-end">
-                    {% if lr.status == "PENDING" %}
+                    {% if lr.status == "PENDING" and request.user.role != "DEPUTY_PRINCIPAL" %}
                         <form method="post" class="d-inline">
                             {% csrf_token %}
                             <input type="hidden" name="leave_request_id" value="{{ lr.pk }}">

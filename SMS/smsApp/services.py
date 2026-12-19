@@ -115,18 +115,12 @@ def get_dashboard_url_for_role(user: User) -> str:
     mapping = {
         User.Role.SUPER_ADMIN: "dashboard:super_admin",
         User.Role.MANAGER: "dashboard:academic_admin_dashboard",
+        User.Role.FINANCE_MANAGER: "dashboard:finance_dashboard",
         User.Role.PRINCIPAL: "dashboard:academic_admin_dashboard",
-        User.Role.DEPUTY_PRINCIPAL: "dashboard:academic_admin_dashboard",
+        User.Role.DEPUTY_PRINCIPAL: "dashboard:staff_admin_dashboard",
         User.Role.STUDENT: "dashboard:student_dashboard",
         User.Role.PARENT: "dashboard:student_dashboard",
         User.Role.TEACHER: "dashboard:teacher_dashboard",
-        User.Role.CLASS_TEACHER: "dashboard:teacher_dashboard",
-        User.Role.FINANCE_ADMIN: "dashboard:finance_dashboard",
-        User.Role.ACCOUNTANT: "dashboard:finance_dashboard",
-        User.Role.STAFF_ADMIN: "dashboard:staff_admin_dashboard",
-        User.Role.ACADEMIC_ADMIN: "dashboard:academic_admin_dashboard",
-        # Other roles route here as their dashboards are built
-        # (Department Head, Exam Officer, Librarian, etc.)
     }
     url_name = mapping.get(user.role, "dashboard:coming_soon")
     return reverse(url_name)
@@ -2787,11 +2781,10 @@ def _resolve_announcement_audience(*, school, audience: str):
     role_map = {
         Announcement.Audience.STUDENTS: [User.Role.STUDENT],
         Announcement.Audience.PARENTS: [User.Role.PARENT],
-        Announcement.Audience.TEACHERS: [User.Role.TEACHER, User.Role.CLASS_TEACHER],
+        Announcement.Audience.TEACHERS: [User.Role.TEACHER],
         Announcement.Audience.STAFF: [
-            User.Role.STAFF_ADMIN, User.Role.ACADEMIC_ADMIN, User.Role.FINANCE_ADMIN,
-            User.Role.TEACHER, User.Role.EXAM_OFFICER, User.Role.CLASS_TEACHER,
-            User.Role.DEPARTMENT_HEAD, User.Role.ACCOUNTANT, User.Role.LIBRARIAN,
+            User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.FINANCE_MANAGER,
+            User.Role.DEPUTY_PRINCIPAL, User.Role.TEACHER,
         ],
     }
     if audience == Announcement.Audience.ALL:

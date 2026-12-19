@@ -13,7 +13,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.contrib import messages
 from django.http import Http404, HttpResponse, HttpResponseForbidden, JsonResponse, FileResponse
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
@@ -40,6 +40,7 @@ from .models import (
     AssessmentStructure,
     AssessmentType,
     AssessmentMark,
+    ASSIGNABLE_USER_ROLE_VALUES,
     Assignment,
     AssignmentResource,
     AssignmentSubmission,
@@ -94,13 +95,8 @@ from .models import (
 )
 from .permissions import RoleRequiredMixin
 from .middleware import user_can_access_school
-# Roles retained in the database for backwards compatibility but not offered
-# for new assignments while those modules are inactive.
-ACTIVE_ROLE_VALUES = {
-    User.Role.SUPER_ADMIN, User.Role.MANAGER, User.Role.PRINCIPAL,
-    User.Role.DEPUTY_PRINCIPAL, User.Role.TEACHER, User.Role.PARENT,
-    User.Role.STUDENT, User.Role.ACCOUNTANT,
-}
+# Only the eight roles in the active school hierarchy can be assigned.
+ACTIVE_ROLE_VALUES = ASSIGNABLE_USER_ROLE_VALUES
 ACTIVE_ROLE_CHOICES = tuple((value, label) for value, label in User.Role.choices if value in ACTIVE_ROLE_VALUES)
 
 from .services import (
@@ -459,7 +455,7 @@ class GlobalSearchView(LoginRequiredMixin, View):
                     if role == User.Role.STUDENT
                     else reverse("dashboard:parent_dashboard")
                 )
-            elif role in {User.Role.TEACHER, User.Role.CLASS_TEACHER}:
+            elif role == User.Role.TEACHER:
                 staff = Staff.objects.filter(user=user).first()
                 assignments = TeachingAssignment.objects.filter(teacher=staff) if staff else TeachingAssignment.objects.none()
                 class_subjects = ClassSubject.objects.filter(
@@ -498,7 +494,7 @@ class GlobalSearchView(LoginRequiredMixin, View):
                     school = None
                 if school is None and role in {
                     User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL,
-                    User.Role.FINANCE_ADMIN, User.Role.ACCOUNTANT,
+                    User.Role.FINANCE_MANAGER,
                 }:
                     school = (
                         AcademicAdminRequiredMixin().get_school(request)
@@ -519,13 +515,13 @@ class GlobalSearchView(LoginRequiredMixin, View):
                     ).select_related("invoice__student__user", "family_guardian")
                     invoice_url = lambda obj: reverse("dashboard:finance_invoice_detail", args=[obj.pk])
                     payment_url = lambda obj: reverse("dashboard:finance_family_payment")
-                    if role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}:
+                    if role == User.Role.PRINCIPAL:
                         students = Student.objects.filter(school=school)
                         if not search_students:
                             students = students.filter(text_q)
                         students = students.select_related("user", "current_class")
                         staff_records = Staff.objects.filter(
-                            school=school, user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER],
+                            school=school, user__role=User.Role.TEACHER,
                         ).filter(
                             Q(staff_id__icontains=query) | Q(job_title__icontains=query)
                             | Q(user__first_name__icontains=query) | Q(user__last_name__icontains=query)
@@ -547,7 +543,42 @@ class GlobalSearchView(LoginRequiredMixin, View):
                         payment_qs = Payment.objects.none()
                         invoice_url = lambda obj: reverse("dashboard:home")
                         payment_url = invoice_url
-                    elif role in {User.Role.MANAGER, User.Role.ACADEMIC_ADMIN}:
+                    elif role == User.Role.DEPUTY_PRINCIPAL:
+                        students = Student.objects.none()
+                        staff_records = Staff.objects.filter(
+                            school=school, user__role=User.Role.TEACHER,
+                        ).filter(
+                            Q(staff_id__icontains=query) | Q(job_title__icontains=query)
+                            | Q(user__first_name__icontains=query) | Q(user__last_name__icontains=query)
+                        ).select_related("user")
+                        assignments = TeachingAssignment.objects.filter(
+                            teacher__school=school, teacher__user__role=User.Role.TEACHER,
+                            is_active=True,
+                        ).select_related("class_subject__class_group", "class_subject__subject", "teacher__user")
+                        class_subjects = ClassSubject.objects.filter(
+                            teaching_assignments__in=assignments,
+                        ).distinct().select_related("class_group", "subject")
+                        add(staff_records, kind="Teacher", title=lambda obj: obj.user.get_full_name() or obj.staff_id,
+                            detail=lambda obj: f"{obj.staff_id} · {obj.job_title}",
+                            url=lambda obj: reverse("dashboard:staff_admin_staff_list") + "?teachers=1")
+                        add(class_subjects.filter(
+                            Q(class_group__name__icontains=query) | Q(subject__name__icontains=query)
+                        ), kind="Class / Subject",
+                            title=lambda obj: f"{obj.class_group.display_name} · {obj.subject.name}",
+                            detail=lambda obj: "Teacher assignment",
+                            url=lambda obj: reverse("dashboard:principal_timetable"))
+                        assessments = Assessment.objects.filter(
+                            class_subject__in=class_subjects,
+                        ).filter(Q(title__icontains=query) | Q(class_subject__subject__name__icontains=query))
+                        add(assessments, kind="Assessment", title=lambda obj: obj.title,
+                            detail=lambda obj: f"{obj.class_subject.class_group.display_name} · {obj.class_subject.subject.name}",
+                            url=lambda obj: reverse("dashboard:principal_timetable"))
+                        student_url = lambda obj: reverse("dashboard:staff_admin_workload")
+                        invoices = Invoice.objects.none()
+                        payment_qs = Payment.objects.none()
+                        invoice_url = lambda obj: reverse("dashboard:home")
+                        payment_url = invoice_url
+                    elif role == User.Role.MANAGER:
                         students = Student.objects.filter(school=school)
                         if not search_students:
                             students = students.filter(text_q)
@@ -579,7 +610,7 @@ class GlobalSearchView(LoginRequiredMixin, View):
                             title=lambda obj: f"{obj.first_name} {obj.last_name}",
                             detail=lambda obj: obj.phone_number,
                             url=lambda obj: reverse("dashboard:principal_parents"))
-                    elif role in {User.Role.FINANCE_ADMIN, User.Role.ACCOUNTANT}:
+                    elif role == User.Role.FINANCE_MANAGER:
                         students = Student.objects.filter(
                             school=school, invoices__in=invoice_scope,
                         )
@@ -595,18 +626,6 @@ class GlobalSearchView(LoginRequiredMixin, View):
                             title=lambda obj: f"{obj.first_name} {obj.last_name}",
                             detail=lambda obj: obj.phone_number,
                             url=lambda obj: reverse("dashboard:finance_family_payment"))
-                    elif role == User.Role.STAFF_ADMIN:
-                        students = Student.objects.none()
-                        staff_records = Staff.objects.filter(school=school).filter(
-                            Q(staff_id__icontains=query) | Q(job_title__icontains=query)
-                            | Q(user__first_name__icontains=query) | Q(user__last_name__icontains=query)
-                        ).select_related("user")
-                        add(staff_records, kind="Staff", title=lambda obj: obj.user.get_full_name() or obj.staff_id,
-                            detail=lambda obj: f"{obj.staff_id} · {obj.job_title}",
-                            url=lambda obj: reverse("dashboard:staff_admin_staff_list"))
-                        invoices = Invoice.objects.none()
-                        payment_qs = Payment.objects.none()
-                        student_url = lambda obj: reverse("dashboard:staff_admin_staff_list")
                     else:
                         students = Student.objects.none()
                         invoices = Invoice.objects.none()
@@ -623,7 +642,7 @@ class GlobalSearchView(LoginRequiredMixin, View):
             add(students, kind="Student", title=lambda obj: obj.user.get_full_name() or obj.admission_number,
                 detail=lambda obj: f"{obj.admission_number} · {obj.current_class or 'No class'}",
                 url=student_url)
-            if role not in {User.Role.TEACHER, User.Role.CLASS_TEACHER}:
+            if role != User.Role.TEACHER:
                 add(invoices, kind="Invoice", title=lambda obj: obj.invoice_number,
                     detail=lambda obj: f"{obj.student.admission_number} · Ksh. {obj.total_amount:,.2f}", url=invoice_url)
                 add(payment_qs, kind="Payment", title=lambda obj: obj.payment_number,
@@ -727,6 +746,34 @@ class SuperAdminDashboardView(RoleRequiredMixin, TemplateView):
         return context
 
 
+def _scoped_report_card(request, report_card_id):
+    queryset = ReportCard.objects.select_related("student__school", "term")
+    user = request.user
+    if user.is_superuser or user.role == User.Role.SUPER_ADMIN:
+        return get_object_or_404(queryset, pk=report_card_id)
+    if user.role in {User.Role.MANAGER, User.Role.PRINCIPAL}:
+        school_id = Staff.objects.filter(user=user).values_list("school_id", flat=True).first()
+        if school_id is None:
+            raise Http404("Report card not found.")
+        return get_object_or_404(
+            queryset, pk=report_card_id,
+            student__school_id=school_id,
+        )
+    if user.role == User.Role.TEACHER:
+        return get_object_or_404(
+            queryset, pk=report_card_id,
+            student__enrollments__class_subject__teaching_assignments__teacher__user=user,
+            student__enrollments__class_subject__teaching_assignments__term=F("term"),
+            student__enrollments__class_subject__teaching_assignments__is_active=True,
+        )
+    if user.role == User.Role.STUDENT:
+        return get_object_or_404(queryset, pk=report_card_id, student__user=user)
+    if user.role == User.Role.PARENT:
+        children = get_children_for_guardian(guardian_user=user)
+        return get_object_or_404(queryset, pk=report_card_id, student__in=children)
+    raise Http404("Report card not found.")
+
+
 class ReportCardHTMLView(RoleRequiredMixin, View):
     """Spec §15 'HTML report' / 'Printable report' — renders the report in
     the browser; the person prints via the browser's own print dialog
@@ -738,19 +785,13 @@ class ReportCardHTMLView(RoleRequiredMixin, View):
     check below is what actually enforces that, not just the role."""
 
     allowed_roles = [
-        User.Role.SUPER_ADMIN, User.Role.ACADEMIC_ADMIN,
-        User.Role.CLASS_TEACHER, User.Role.EXAM_OFFICER, User.Role.STAFF_ADMIN,
+        User.Role.SUPER_ADMIN, User.Role.MANAGER, User.Role.PRINCIPAL,
+        User.Role.TEACHER,
         User.Role.STUDENT, User.Role.PARENT,
     ]
 
     def get(self, request, report_card_id):
-        report_card = get_object_or_404(ReportCard, pk=report_card_id)
-        if request.user.role == User.Role.STUDENT and report_card.student.user_id != request.user.pk:
-            raise Http404("Report card not found.")
-        if request.user.role == User.Role.PARENT:
-            children = get_children_for_guardian(guardian_user=request.user)
-            if not children.filter(pk=report_card.student_id).exists():
-                raise Http404("Report card not found.")
+        report_card = _scoped_report_card(request, report_card_id)
         html = render_report_html(report_card=report_card)
         return HttpResponse(html)
 
@@ -763,19 +804,13 @@ class ReportCardPDFView(RoleRequiredMixin, View):
     Same student/parent ownership rule as ReportCardHTMLView above."""
 
     allowed_roles = [
-        User.Role.SUPER_ADMIN, User.Role.ACADEMIC_ADMIN,
-        User.Role.CLASS_TEACHER, User.Role.EXAM_OFFICER, User.Role.STAFF_ADMIN,
+        User.Role.SUPER_ADMIN, User.Role.MANAGER, User.Role.PRINCIPAL,
+        User.Role.TEACHER,
         User.Role.STUDENT, User.Role.PARENT,
     ]
 
     def get(self, request, report_card_id):
-        report_card = get_object_or_404(ReportCard, pk=report_card_id)
-        if request.user.role == User.Role.STUDENT and report_card.student.user_id != request.user.pk:
-            raise Http404("Report card not found.")
-        if request.user.role == User.Role.PARENT:
-            children = get_children_for_guardian(guardian_user=request.user)
-            if not children.filter(pk=report_card.student_id).exists():
-                raise Http404("Report card not found.")
+        report_card = _scoped_report_card(request, report_card_id)
         if not report_card.pdf_file:
             generate_report_pdf(report_card=report_card, generated_by=request.user, request=request)
             report_card.refresh_from_db()
@@ -792,12 +827,18 @@ class BatchReportGenerateView(RoleRequiredMixin, View):
     class/term/template picker UI lands with the Academic Admin dashboard
     build-out; this is the working generation endpoint it will call."""
 
-    allowed_roles = [User.Role.SUPER_ADMIN, User.Role.ACADEMIC_ADMIN]
+    allowed_roles = [User.Role.SUPER_ADMIN, User.Role.MANAGER, User.Role.PRINCIPAL]
 
     def post(self, request):
-        class_group = get_object_or_404(Class, pk=request.POST.get("class_id"))
-        term = get_object_or_404(Term, pk=request.POST.get("term_id"))
-        template = get_object_or_404(ReportTemplate, pk=request.POST.get("template_id"))
+        filters = {}
+        if not request.user.is_superuser and request.user.role != User.Role.SUPER_ADMIN:
+            school = Staff.objects.filter(user=request.user).values_list("school", flat=True).first()
+            if school is None:
+                raise Http404("Report class not found.")
+            filters = {"school": school}
+        class_group = get_object_or_404(Class, pk=request.POST.get("class_id"), **filters)
+        term = get_object_or_404(Term, pk=request.POST.get("term_id"), academic_year__school=class_group.school)
+        template = get_object_or_404(ReportTemplate, pk=request.POST.get("template_id"), **filters)
 
         cards = generate_batch_reports(
             class_group=class_group, term=term, template=template,
@@ -820,14 +861,20 @@ class TranscriptGenerateAndDownloadView(RoleRequiredMixin, View):
     here, but only for their own record."""
 
     allowed_roles = [
-        User.Role.SUPER_ADMIN, User.Role.ACADEMIC_ADMIN, User.Role.EXAM_OFFICER,
-        User.Role.STUDENT,
+        User.Role.SUPER_ADMIN, User.Role.MANAGER, User.Role.PRINCIPAL,
+        User.Role.STUDENT, User.Role.PARENT,
     ]
 
     def get(self, request, student_id):
-        student = get_object_or_404(Student, pk=student_id)
-        if request.user.role == User.Role.STUDENT and student.user_id != request.user.pk:
-            raise Http404("Student not found.")
+        students = Student.objects.select_related("school")
+        if request.user.role == User.Role.STUDENT:
+            students = students.filter(user=request.user)
+        elif request.user.role == User.Role.PARENT:
+            students = students.filter(pk__in=get_children_for_guardian(guardian_user=request.user))
+        elif request.user.role in {User.Role.MANAGER, User.Role.PRINCIPAL}:
+            school_id = Staff.objects.filter(user=request.user).values_list("school_id", flat=True).first()
+            students = students.filter(school_id=school_id) if school_id else students.none()
+        student = get_object_or_404(students, pk=student_id)
         transcript = generate_transcript(
             student=student, generated_by=request.user, request=request
         )
@@ -976,10 +1023,8 @@ class SuperAdminRequiredMixin(RoleRequiredMixin):
 
 
 STAFF_ROLES = {
-    User.Role.STAFF_ADMIN, User.Role.ACADEMIC_ADMIN, User.Role.MANAGER, User.Role.PRINCIPAL,
-    User.Role.DEPUTY_PRINCIPAL, User.Role.FINANCE_ADMIN,
-    User.Role.TEACHER, User.Role.EXAM_OFFICER, User.Role.CLASS_TEACHER,
-    User.Role.DEPARTMENT_HEAD, User.Role.ACCOUNTANT, User.Role.LIBRARIAN,
+    User.Role.MANAGER, User.Role.FINANCE_MANAGER, User.Role.PRINCIPAL,
+    User.Role.DEPUTY_PRINCIPAL, User.Role.TEACHER,
 }
 
 
@@ -1096,6 +1141,18 @@ class SuperAdminUsersView(SuperAdminRequiredMixin, TemplateView):
             except IntegrityError:
                 return HttpResponseForbidden("That username is already in use.")
             log_audit(actor=request.user, action=AuditLog.Action.UPDATE, request=request, target_model="User", target_object_id=user.pk, description=f"Changed username for account {user.pk}.")
+            return redirect("dashboard:super_admin_users")
+        if action == "profile":
+            user.first_name = request.POST.get("first_name", "").strip()
+            user.last_name = request.POST.get("last_name", "").strip()
+            user.email = request.POST.get("email", "").strip()
+            user.phone_number = request.POST.get("phone_number", "").strip()
+            user.save(update_fields=["first_name", "last_name", "email", "phone_number", "updated_at"])
+            log_audit(
+                actor=request.user, action=AuditLog.Action.UPDATE, request=request,
+                target_model="User", target_object_id=user.pk,
+                description=f"Updated profile details for account {user.pk}.",
+            )
             return redirect("dashboard:super_admin_users")
         if action == "reset_password":
             password = request.POST.get("password", "")
@@ -1595,12 +1652,12 @@ class NotificationOpenView(LoginRequiredMixin, View):
         notification = get_object_or_404(Notification, pk=notification_id, recipient=request.user)
         mark_notification_read(notification=notification)
         if notification.related_model == "Quiz" and notification.related_object_id:
-            if request.user.role in {User.Role.TEACHER, User.Role.CLASS_TEACHER}:
+            if request.user.role == User.Role.TEACHER:
                 return redirect("dashboard:teacher_quiz_attempts", quiz_id=notification.related_object_id)
             if request.user.role == User.Role.STUDENT:
                 return redirect("dashboard:student_quiz_attempt", quiz_id=notification.related_object_id)
         if notification.related_model == "Assignment" and notification.related_object_id:
-            if request.user.role in {User.Role.TEACHER, User.Role.CLASS_TEACHER}:
+            if request.user.role == User.Role.TEACHER:
                 return redirect("dashboard:teacher_assignment_submissions", assignment_id=notification.related_object_id)
         return redirect(get_dashboard_url_for_role(request.user))
 
@@ -1859,7 +1916,7 @@ class ParentMarkNotificationReadView(ParentRequiredMixin, View):
 # =============================================================================
 
 class TeacherRequiredMixin(RoleRequiredMixin):
-    allowed_roles = [User.Role.TEACHER, User.Role.CLASS_TEACHER]
+    allowed_roles = [User.Role.TEACHER]
     active_nav = None  # set per-view; drives sidebar active-link highlighting
 
     def get_context_data(self, **kwargs):
@@ -2591,7 +2648,7 @@ class TeacherMarkNotificationReadView(TeacherRequiredMixin, View):
 # =============================================================================
 
 class FinanceRequiredMixin(RoleRequiredMixin):
-    allowed_roles = [User.Role.MANAGER, User.Role.FINANCE_ADMIN, User.Role.ACCOUNTANT]
+    allowed_roles = [User.Role.MANAGER, User.Role.FINANCE_MANAGER]
     active_nav = None
 
     def get_context_data(self, **kwargs):
@@ -2923,8 +2980,7 @@ class FinanceAdminFamilyPaymentView(FinanceRequiredMixin, TemplateView):
                     if (payment.status == Payment.Status.COMPLETED
                             and not payment.refunds.all()
                             and self.request.user.role in {
-                                User.Role.MANAGER, User.Role.FINANCE_ADMIN,
-                                User.Role.ACCOUNTANT,
+                                User.Role.MANAGER, User.Role.FINANCE_MANAGER,
                             }):
                         allocations_by_invoice = {
                             allocation.invoice_id: allocation.amount
@@ -2956,7 +3012,7 @@ class FinanceAdminFamilyPaymentView(FinanceRequiredMixin, TemplateView):
                 }
             ],
             "can_edit_family_payments": self.request.user.role in {
-                User.Role.MANAGER, User.Role.FINANCE_ADMIN, User.Role.ACCOUNTANT,
+                User.Role.MANAGER, User.Role.FINANCE_MANAGER,
             },
         })
         return context
@@ -2965,7 +3021,7 @@ class FinanceAdminFamilyPaymentView(FinanceRequiredMixin, TemplateView):
         school = self.get_school(request)
         if request.POST.get("action") == "update_payment":
             if request.user.role not in {
-                User.Role.MANAGER, User.Role.FINANCE_ADMIN, User.Role.ACCOUNTANT,
+                User.Role.MANAGER, User.Role.FINANCE_MANAGER,
             }:
                 return HttpResponseForbidden("Only the manager or finance officer can edit family payments.")
             guardian = get_object_or_404(
@@ -3084,7 +3140,7 @@ class FinanceAdminRefundsView(FinanceRequiredMixin, TemplateView):
 # =============================================================================
 
 class StaffAdminRequiredMixin(RoleRequiredMixin):
-    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL, User.Role.STAFF_ADMIN]
+    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL]
     active_nav = None
 
     def get_context_data(self, **kwargs):
@@ -3110,14 +3166,14 @@ class StaffAdminDashboardView(StaffAdminRequiredMixin, TemplateView):
 
     template_name = "dashboard/staff_admin/overview.html"
     active_nav = "staff_overview"
-    allowed_roles = [User.Role.MANAGER, User.Role.STAFF_ADMIN]
+    allowed_roles = [User.Role.MANAGER, User.Role.DEPUTY_PRINCIPAL]
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         school = self.get_school(self.request)
         staff_qs = Staff.objects.filter(school=school) if school else Staff.objects.none()
         if self.request.user.role == User.Role.DEPUTY_PRINCIPAL:
-            staff_qs = staff_qs.filter(user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
+            staff_qs = staff_qs.filter(user__role=User.Role.TEACHER)
 
         context.update({
             "school": school,
@@ -3126,7 +3182,8 @@ class StaffAdminDashboardView(StaffAdminRequiredMixin, TemplateView):
                 employment_status=Staff.EmploymentStatus.ON_LEAVE
             ).count(),
             "pending_leave_requests": LeaveRequest.objects.filter(
-                staff__school=school, status=LeaveRequest.Status.PENDING
+                staff__school=school, staff__user__role=User.Role.TEACHER,
+                status=LeaveRequest.Status.PENDING,
             ).count() if school else 0,
             "departments": Department.objects.filter(school=school, is_active=True) if school else [],
         })
@@ -3153,7 +3210,7 @@ class StaffAdminStaffListView(StaffAdminRequiredMixin, TemplateView):
 
         teacher_mode = self.request.GET.get("teachers") == "1" or self.request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}
         if teacher_mode:
-            staff_qs = staff_qs.filter(user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
+            staff_qs = staff_qs.filter(user__role=User.Role.TEACHER)
         search = self.request.GET.get("q", "").strip()
         if search:
             from django.db.models import Count, Q
@@ -3179,6 +3236,7 @@ class StaffAdminStaffCreateView(StaffAdminRequiredMixin, View):
     """Spec §6 'Create staff'. Creates the User (login) and Staff
     (HR profile) together — a Staff record cannot exist without a User,
     per the OneToOneField in Phase 3's model."""
+    deputy_write_allowed = True
 
     def post(self, request):
         from django.utils.crypto import get_random_string
@@ -3189,9 +3247,7 @@ class StaffAdminStaffCreateView(StaffAdminRequiredMixin, View):
         username = request.POST.get("username", "").strip()
         if not username:
             return HttpResponseForbidden("Username is required.")
-        requested_role = request.POST.get("role", User.Role.TEACHER)
-        if request.user.role == User.Role.PRINCIPAL and requested_role not in {User.Role.TEACHER, User.Role.CLASS_TEACHER}:
-            return HttpResponseForbidden("Principals may only enroll teaching staff.")
+        requested_role = User.Role.TEACHER
 
         temporary_password = request.POST.get("password") or get_random_string(16)
         new_user = User.objects.create_user(
@@ -3207,7 +3263,7 @@ class StaffAdminStaffCreateView(StaffAdminRequiredMixin, View):
             department_id=request.POST.get("department_id") or None,
             job_title=request.POST.get("job_title", ""),
             date_hired=request.POST.get("date_hired") or datetime.date.today(),
-            salary=Decimal(request.POST.get("salary") or "0") if request.user.role != User.Role.PRINCIPAL else Decimal("0"),
+            salary=Decimal(request.POST.get("salary") or "0") if request.user.role == User.Role.MANAGER else Decimal("0"),
         )
         if not request.POST.get("password"):
             messages.success(request, f"Temporary sign-in password for {username}: {temporary_password}")
@@ -3220,13 +3276,14 @@ class StaffAdminStaffDetailView(StaffAdminRequiredMixin, View):
 
     template_name = "dashboard/staff_admin/staff_detail.html"
     active_nav = "staff"
+    deputy_write_allowed = True
 
     def get_staff(self, request, staff_id):
         queryset = Staff.objects.select_related("user", "school")
         if not request.user.is_superuser:
             queryset = queryset.filter(school=self.get_school(request))
         if request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}:
-            queryset = queryset.filter(user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
+            queryset = queryset.filter(user__role=User.Role.TEACHER)
         return get_object_or_404(queryset, pk=staff_id)
 
     def get(self, request, staff_id):
@@ -3257,7 +3314,7 @@ class StaffAdminStaffDetailView(StaffAdminRequiredMixin, View):
             staff.emergency_contact_phone = request.POST.get(
                 "emergency_contact_phone", staff.emergency_contact_phone
             )
-            if request.user.role != User.Role.PRINCIPAL:
+            if request.user.role == User.Role.MANAGER:
                 staff.salary = Decimal(request.POST.get("salary") or staff.salary or "0")
             staff.save()
         return redirect("dashboard:staff_admin_staff_detail", staff_id=staff.pk)
@@ -3277,7 +3334,7 @@ class StaffAdminAttendanceView(StaffAdminRequiredMixin, TemplateView):
 
         staff_qs = Staff.objects.filter(school=school, is_active=True).select_related("user") if school else Staff.objects.none()
         if self.request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}:
-            staff_qs = staff_qs.filter(user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
+            staff_qs = staff_qs.filter(user__role=User.Role.TEACHER)
         existing = {
             r.staff_id: r for r in StaffAttendanceRecord.objects.filter(
                 staff__school=school, date=target_date
@@ -3296,7 +3353,7 @@ class StaffAdminAttendanceView(StaffAdminRequiredMixin, TemplateView):
         target_date = request.POST.get("date")
         staff_qs = Staff.objects.filter(school=school, is_active=True)
         if request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}:
-            staff_qs = staff_qs.filter(user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
+            staff_qs = staff_qs.filter(user__role=User.Role.TEACHER)
         for staff in staff_qs:
             status = request.POST.get(f"status_{staff.pk}")
             if not status:
@@ -3309,7 +3366,7 @@ class StaffAdminAttendanceView(StaffAdminRequiredMixin, TemplateView):
 
 
 class StaffAdminLeaveRequestsView(StaffAdminRequiredMixin, TemplateView):
-    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.STAFF_ADMIN]
+    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL]
     """Spec §6 leave workflow — the Staff Admin review/approve/reject
     step. Approval/rejection reuses services.decide_leave_request(),
     which sends the required notification (Phase 15)."""
@@ -3323,8 +3380,8 @@ class StaffAdminLeaveRequestsView(StaffAdminRequiredMixin, TemplateView):
         requests_qs = LeaveRequest.objects.filter(
             staff__school=school
         ).select_related("staff__user").order_by("-requested_at") if school else []
-        if self.request.user.role == User.Role.PRINCIPAL and school:
-            requests_qs = requests_qs.filter(staff__user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
+        if self.request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL} and school:
+            requests_qs = requests_qs.filter(staff__user__role=User.Role.TEACHER)
         context.update({"school": school, "leave_requests": requests_qs})
         return context
 
@@ -3333,7 +3390,7 @@ class StaffAdminLeaveRequestsView(StaffAdminRequiredMixin, TemplateView):
         leave_request = get_object_or_404(
             LeaveRequest, pk=request.POST.get("leave_request_id"), staff__school=school
         )
-        if request.user.role == User.Role.PRINCIPAL and leave_request.staff.user.role not in {User.Role.TEACHER, User.Role.CLASS_TEACHER}:
+        if request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL} and leave_request.staff.user.role != User.Role.TEACHER:
             raise Http404("Leave request not found.")
         approve = request.POST.get("action") == "approve"
         try:
@@ -3352,7 +3409,7 @@ class StaffAdminWorkloadView(StaffAdminRequiredMixin, TemplateView):
     compute_staff_workload(), no new write path."""
 
     template_name = "dashboard/staff_admin/workload.html"
-    allowed_roles = [User.Role.MANAGER, User.Role.STAFF_ADMIN]
+    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL]
     active_nav = "workload"
 
     def get_context_data(self, **kwargs):
@@ -3364,7 +3421,7 @@ class StaffAdminWorkloadView(StaffAdminRequiredMixin, TemplateView):
         if term:
             workload_staff = Staff.objects.filter(school=school, is_active=True).select_related("user")
             if self.request.user.role == User.Role.DEPUTY_PRINCIPAL:
-                workload_staff = workload_staff.filter(user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
+                workload_staff = workload_staff.filter(user__role=User.Role.TEACHER)
             for staff in workload_staff:
                 workload = compute_staff_workload(staff=staff, term=term)
                 rows.append({"staff": staff, "workload": workload})
@@ -3427,9 +3484,7 @@ class MyLeaveRequestsView(LoginRequiredMixin, TemplateView):
 
 class AcademicAdminRequiredMixin(RoleRequiredMixin):
     allowed_roles = [
-        User.Role.ACADEMIC_ADMIN,
         User.Role.MANAGER, User.Role.PRINCIPAL,
-        User.Role.DEPUTY_PRINCIPAL,
     ]
     active_nav = None
 
@@ -3457,7 +3512,7 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
     """
     template_name = "dashboard/academic_admin/configuration.html"
     active_nav = "configuration"
-    deputy_write_allowed = True
+    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL]
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -3471,7 +3526,7 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
             employment_status=Staff.EmploymentStatus.ACTIVE,
         ).select_related("user") if school else Staff.objects.none()
         if self.request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}:
-            teaching_staff = teaching_staff.filter(user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
+            teaching_staff = teaching_staff.filter(user__role=User.Role.TEACHER)
         context.update({
             "school": school,
             "classes": classes,
@@ -3482,7 +3537,7 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
             "class_subjects": class_subjects,
             "teachers": teaching_staff,
             "students": Student.objects.filter(school=school, is_active=True).select_related("user", "current_class") if school else [],
-            "guardians": Guardian.objects.filter(school=school, is_active=True) if school and self.request.user.role not in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL} else [],
+            "guardians": Guardian.objects.filter(school=school, is_active=True) if school and self.request.user.role in {User.Role.MANAGER, User.Role.PRINCIPAL} else [],
             "academic_years": AcademicYear.objects.filter(school=school) if school else [],
             "terms": Term.objects.filter(academic_year__school=school) if school else [],
             "assessment_types": AssessmentType.objects.filter(school=school, is_active=True) if school else [],
@@ -3511,7 +3566,7 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
     def post(self, request):
         school = self.get_school(request)
         action = request.POST.get("action")
-        if request.user.role == User.Role.DEPUTY_PRINCIPAL and action in {"enroll_student", "link_guardian"}:
+        if request.user.role == User.Role.DEPUTY_PRINCIPAL:
             return HttpResponseForbidden("You do not have access to this operation.")
         try:
             if action == "update_module":
@@ -3544,7 +3599,7 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
             elif action == "add_department":
                 head_queryset = User.objects.filter(staff_profile__school=school)
                 if request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}:
-                    head_queryset = head_queryset.filter(role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
+                    head_queryset = head_queryset.filter(role=User.Role.TEACHER)
                 head = head_queryset.filter(pk=request.POST.get("head_id")).first() if request.POST.get("head_id") else None
                 Department.objects.create(school=school, head=head, name=request.POST.get("name", "").strip(), code=request.POST.get("code", "").strip())
             elif action == "add_curriculum":
@@ -3586,7 +3641,7 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
                 class_subject = get_object_or_404(ClassSubject, pk=request.POST.get("class_subject_id"), class_group__school=school)
                 teacher_queryset = Staff.objects.filter(school=school, is_active=True)
                 if request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}:
-                    teacher_queryset = teacher_queryset.filter(user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
+                    teacher_queryset = teacher_queryset.filter(user__role=User.Role.TEACHER)
                 teacher = get_object_or_404(teacher_queryset, pk=request.POST.get("teacher_id"))
                 term = get_object_or_404(Term, pk=request.POST.get("term_id"), academic_year__school=school)
                 with transaction.atomic():
@@ -3610,8 +3665,6 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
                     student=student, issued_by=request.user, request=request,
                 )
             elif action == "link_guardian":
-                if request.user.role == User.Role.PRINCIPAL:
-                    return HttpResponseForbidden("Principal accounts cannot manage parent or family records.")
                 student = get_object_or_404(Student, pk=request.POST.get("student_id"), school=school)
                 guardian = get_object_or_404(Guardian, pk=request.POST.get("guardian_id"), school=school)
                 StudentGuardian.objects.update_or_create(student=student, guardian=guardian, defaults={"is_primary_contact": request.POST.get("is_primary_contact") == "on", "is_billing_contact": request.POST.get("is_billing_contact") == "on"})
@@ -3744,7 +3797,7 @@ class AcademicAdminDashboardView(AcademicAdminRequiredMixin, TemplateView):
             ]
             teachers_count = Staff.objects.filter(
                 school=school, is_active=True,
-                user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER],
+                user__role=User.Role.TEACHER,
             ).count()
             staff_count = Staff.objects.filter(school=school, is_active=True).count()
         context.update({
@@ -3768,6 +3821,7 @@ class AcademicAdminStudentsView(AcademicAdminRequiredMixin, TemplateView):
 
     template_name = "dashboard/academic_admin/students.html"
     active_nav = "students"
+    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL]
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -3880,7 +3934,7 @@ class AcademicAdminStudentsView(AcademicAdminRequiredMixin, TemplateView):
                 transport_period=transport_period,
                 transport_route=transport_route if transport_option != "NONE" else "",
                 takes_coding_robotics=request.POST.get("takes_coding_robotics") == "on",
-                parent_phone=request.POST.get("parent_phone", "").strip() if request.user.role != User.Role.PRINCIPAL else "",
+                parent_phone=request.POST.get("parent_phone", "").strip(),
                 registered_by=request.user, request=request,
             )
         except (ValueError, TypeError, ValidationError) as exc:
@@ -3892,15 +3946,15 @@ class AcademicAdminStudentsView(AcademicAdminRequiredMixin, TemplateView):
 
 class AcademicAdminStudentImportTemplateView(AcademicAdminRequiredMixin, View):
     """Download the spreadsheet-compatible import template."""
+    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL]
     def get(self, request):
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="student_import_template.csv"'
         writer = csv.writer(response)
         headers = ["username", "first_name", "last_name", "email", "admission_number", "admission_date", "gender", "curriculum_code", "class_name", "status"]
         example = ["student-001", "Jane", "Doe", "jane@example.com", "ADM001", "2026-01-06", "F", "CBE", "Grade 7", "ACTIVE"]
-        if request.user.role != User.Role.PRINCIPAL:
-            headers += ["parent_phone", "parent_first_name", "parent_last_name", "parent_relationship"]
-            example += ["+254700000000", "Mary", "Doe", "Mother"]
+        headers += ["parent_phone", "parent_first_name", "parent_last_name", "parent_relationship"]
+        example += ["+254700000000", "Mary", "Doe", "Mother"]
         writer.writerow(headers)
         writer.writerow(example)
         return response
@@ -3914,6 +3968,7 @@ class AcademicAdminStudentImportView(AcademicAdminRequiredMixin, View):
     linked student login and place the student in the named class.
     """
     required_columns = {"username", "admission_number", "admission_date", "gender", "class_name"}
+    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL]
 
     def get(self, request):
         return redirect("dashboard:academic_admin_students")
@@ -4023,8 +4078,6 @@ class AcademicAdminStudentImportView(AcademicAdminRequiredMixin, View):
                         student.status = row["status"]
                         student.save(update_fields=["status", "updated_at"])
                     parent_phone = row.get("parent_phone", "")
-                    if request.user.role == User.Role.PRINCIPAL:
-                        parent_phone = ""
                     if parent_phone:
                         guardian = Guardian.objects.filter(school=school, phone_number=parent_phone).first()
                         if guardian is None:
@@ -4055,7 +4108,7 @@ class AcademicAdminStudentImportView(AcademicAdminRequiredMixin, View):
 
 
 class PrincipalParentsView(AcademicAdminRequiredMixin, View):
-    allowed_roles = [User.Role.MANAGER]
+    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL]
     template_name = "dashboard/academic_admin/parents.html"
     active_nav = "parents"
 
@@ -4079,6 +4132,7 @@ class PrincipalParentsView(AcademicAdminRequiredMixin, View):
 class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
     template_name = "dashboard/academic_admin/timetable.html"
     active_nav = "timetable"
+    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL]
     deputy_write_allowed = True
 
     def get_page_context(self, request):
@@ -4114,7 +4168,7 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
         if selected_term:
             assignments = assignments.filter(term=selected_term)
         if request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}:
-            assignments = assignments.filter(teacher__user__role__in=[User.Role.TEACHER, User.Role.CLASS_TEACHER])
+            assignments = assignments.filter(teacher__user__role=User.Role.TEACHER)
         class_subjects = ClassSubject.objects.filter(
             class_group__school=school, class_group__curriculum=selected_curriculum,
             is_active=True,
@@ -4286,6 +4340,7 @@ class AcademicAdminStudentDetailView(AcademicAdminRequiredMixin, View):
 
     template_name = "dashboard/academic_admin/student_detail.html"
     active_nav = "students"
+    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL]
 
     def get(self, request, student_id):
         school = self.get_school(request)
@@ -4421,7 +4476,7 @@ class AcademicAdminResultsApprovalView(AcademicAdminRequiredMixin, TemplateView)
 
     template_name = "dashboard/academic_admin/results_approval.html"
     active_nav = "results"
-    allowed_roles = [User.Role.ACADEMIC_ADMIN, User.Role.MANAGER, User.Role.PRINCIPAL]
+    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL]
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -4471,7 +4526,7 @@ class AcademicAdminAttendanceCorrectionView(AcademicAdminRequiredMixin, Template
     (Phase 6, already tested — including the full audit-log trail)."""
 
     template_name = "dashboard/academic_admin/attendance_correction.html"
-    allowed_roles = [User.Role.ACADEMIC_ADMIN, User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL]
+    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL]
     active_nav = "attendance"
 
     def get_context_data(self, **kwargs):

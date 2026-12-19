@@ -67,7 +67,7 @@ class MyClassSubjectsView(APIView):
             class_subjects = ClassSubject.objects.filter(
                 enrollments__student=student
             ).distinct().select_related("subject", "class_group")
-        elif user.role in (user.Role.TEACHER, user.Role.CLASS_TEACHER):
+        elif user.role == user.Role.TEACHER:
             from smsApp.models import Staff
             staff = Staff.objects.filter(user=user).first()
             if staff is None:
@@ -101,7 +101,7 @@ class StudentViewSet(mixins.RetrieveModelMixin, mixins.ListModelMixin, viewsets.
     def get_queryset(self):
         user = self.request.user
         base = Student.objects.select_related("user", "current_class", "current_stream")
-        if user.is_superuser or IsAcademicStaff().has_permission(self.request, self):
+        if user.is_superuser or user.role in {user.Role.SUPER_ADMIN, user.Role.MANAGER, user.Role.PRINCIPAL}:
             staff = getattr(user, "staff_profile", None)
             if staff is not None:
                 return base.filter(school=staff.school)
@@ -110,6 +110,11 @@ class StudentViewSet(mixins.RetrieveModelMixin, mixins.ListModelMixin, viewsets.
             return base.filter(school=schools.first()) if schools.count() == 1 else base.none()
         if user.role == user.Role.STUDENT:
             return base.filter(user=user)
+        if user.role == user.Role.TEACHER:
+            return base.filter(
+                enrollments__class_subject__teaching_assignments__teacher__user=user,
+                enrollments__class_subject__teaching_assignments__is_active=True,
+            ).distinct()
         if user.role == user.Role.PARENT:
             return base.filter(pk__in=get_children_for_guardian(guardian_user=user).values("pk"))
         return base.none()
@@ -124,7 +129,7 @@ class AttendanceViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         base = AttendanceRecord.objects.select_related(
             "student__user", "session__class_subject__subject", "session__class_subject__class_group",
         )
-        if user.is_superuser or IsAcademicStaff().has_permission(self.request, self):
+        if user.is_superuser or user.role in {user.Role.SUPER_ADMIN, user.Role.MANAGER, user.Role.PRINCIPAL}:
             staff = getattr(user, "staff_profile", None)
             if staff is not None:
                 return base.filter(session__class_subject__class_group__school=staff.school)
@@ -133,6 +138,11 @@ class AttendanceViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             return base.filter(session__class_subject__class_group__school=schools.first()) if schools.count() == 1 else base.none()
         if user.role == user.Role.STUDENT:
             return base.filter(student__user=user)
+        if user.role == user.Role.TEACHER:
+            return base.filter(
+                session__class_subject__teaching_assignments__teacher__user=user,
+                session__class_subject__teaching_assignments__is_active=True,
+            ).distinct()
         if user.role == user.Role.PARENT:
             children = get_children_for_guardian(guardian_user=user)
             return base.filter(student__in=children)

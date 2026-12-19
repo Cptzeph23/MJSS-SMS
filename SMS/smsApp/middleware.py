@@ -21,7 +21,7 @@ def _user_school_ids(user):
     Optimized: checks only the ONE profile relation matching the user's
     role instead of probing all three (which caused 3 DB queries per request).
     """
-    if not user.is_authenticated or user.is_superuser:
+    if not user.is_authenticated or user.is_superuser or user.role == User.Role.SUPER_ADMIN:
         return set()
     role = user.role
     # Map role to the single profile relation that can exist
@@ -47,7 +47,11 @@ def user_can_access_school(user, school):
         and user.is_authenticated
         and not getattr(user, "is_locked", False)
         and user.is_active
-        and (user.is_superuser or school.pk in _user_school_ids(user))
+        and (
+            user.is_superuser
+            or user.role == User.Role.SUPER_ADMIN
+            or school.pk in _user_school_ids(user)
+        )
     )
 
 
