@@ -1,4 +1,3 @@
-# Absolute path: SMS/smsApp/admin.py
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 from django.db.models import Case, DecimalField, F, Sum, When
@@ -538,13 +537,6 @@ class DiscussionAdmin(admin.ModelAdmin):
     search_fields = ("title",)
     inlines = [DiscussionReplyInline]
 
-
-# ---------------------------------------------------------------------
-# Finance (Phase 12, spec §19). list_display/search_fields intentionally
-# expose only minimal student identity (name, admission number) — never
-# join into academic data (grades, assessments) from these registrations,
-# per spec 'Do not expose academic grades to Finance Admin'.
-# ---------------------------------------------------------------------
 
 @admin.register(FeeCategory)
 class FeeCategoryAdmin(admin.ModelAdmin):

@@ -1,4 +1,3 @@
-# Absolute path: SMS/smsApp/api/tests.py
 import datetime
 
 from django.contrib.auth import get_user_model
@@ -79,10 +78,8 @@ class JWTAuthTests(TestCase):
         )
         old_refresh = obtain.data["refresh"]
 
-        # First use rotates it (issues a new refresh token, blacklists the old one).
         self.client.post("/api/v1/auth/token/refresh/", {"refresh": old_refresh}, format="json")
 
-        # Reusing the now-blacklisted refresh token must be rejected.
         reuse_response = self.client.post(
             "/api/v1/auth/token/refresh/", {"refresh": old_refresh}, format="json"
         )
@@ -148,7 +145,6 @@ class StudentAPIScopingTests(TestCase):
             relationship="Mother", phone_number="+254700000000",
         )
         StudentGuardian.objects.create(student=self.student1, guardian=self.guardian)
-        # Deliberately NOT linking student2 to this guardian.
 
         self.academic_admin_user = User.objects.create_user(
             username="apiacademicadmin", password="pass12345", role=User.Role.ACADEMIC_ADMIN

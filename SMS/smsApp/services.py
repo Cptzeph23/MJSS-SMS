@@ -1,4 +1,3 @@
-# Absolute path: SMS/smsApp/services.py
 """
 Business logic / service layer.
 
@@ -165,11 +164,6 @@ def correct_attendance_record(
     return record
 
 
-# =============================================================================
-# Phase 7 — Grading engine (spec §13). All lookups are data-driven off
-# GradingScheme/GradeBand/AssessmentComponent — nothing here hard-codes a
-# grade boundary or a weighting percentage.
-# =============================================================================
 
 def get_grade_for_mark(scheme, mark) -> GradeBand | None:
     """Spec §13: resolve a numeric mark to a GradeBand under the given
@@ -334,15 +328,6 @@ def create_assessments_for_structure(*, structure, created_by=None, request=None
     return created
 
 
-# =============================================================================
-# Phase 8 — Result Processing Workflow (spec §14)
-# DRAFT -> SUBMITTED -> REVIEWED -> VERIFIED -> APPROVED -> PUBLISHED.
-# Every transition is a separate, narrow function so each pipeline stage
-# can be permission-checked independently by the calling view (e.g. only
-# a Class Teacher may call review_assessment, only Academic Admin may call
-# verify_assessment) — this module does not decide who is allowed to call
-# it, only that the *sequence* is respected and every step is audited.
-# =============================================================================
 
 _WORKFLOW_ORDER = [
     "DRAFT", "SUBMITTED", "REVIEWED", "VERIFIED", "APPROVED", "PUBLISHED",
@@ -540,11 +525,6 @@ def decide_result_amendment(
     return amendment
 
 
-# =============================================================================
-# Phase 9 — Report Book System (spec §15). All layout lives in
-# templates/reports/*.html; nothing here hard-codes HTML/positioning —
-# this module only assembles the data dict the template renders.
-# =============================================================================
 
 def compute_class_term_rankings(*, class_group, term) -> dict[int, dict[str, Any]]:
     """Spec §13: 'Make ranking configurable because some schools may
@@ -875,11 +855,6 @@ def generate_batch_reports(
     return cards
 
 
-# =============================================================================
-# Phase 10 — Transcript System (spec §16). See Transcript/TranscriptEntry
-# docstrings in models.py for why entries are snapshotted rather than
-# recomputed live, and for the "secure PDF" interpretation.
-# =============================================================================
 
 def generate_transcript(
     *, student: "Student", generated_by: User, request: HttpRequest | None = None
@@ -1112,9 +1087,6 @@ def verify_transcript(verification_code) -> dict[str, Any]:
     }
 
 
-# =============================================================================
-# Phase 11 — LMS Module (spec §10)
-# =============================================================================
 
 def submit_assignment(
     *,
@@ -1318,12 +1290,6 @@ def grade_quiz_short_answer(
     return answer
 
 
-# =============================================================================
-# Phase 12 — Finance (spec §19). Spec: "All financial modifications must
-# be audited" and "Do not expose academic grades to Finance Admin" — every
-# write path here calls log_audit(), and none of these functions touch
-# AssessmentMark/SubjectResult/grades in any way.
-# =============================================================================
 
 def generate_invoice_for_student(
     *,
@@ -1711,8 +1677,6 @@ def compute_student_fee_structure_summary(*, student: Student) -> dict[str, Any]
         return {"structure": None, "total": Decimal("0"), "items": [], "transport": None,
                 "structures": [], "term": current_term}
 
-    # Prefer one annual structure. If a school configured one structure per
-    # term instead, sum the term structures without requiring invoices.
     annual = [structure for structure in structures if structure.term_id is None]
     selected = annual[:1] or [structure for structure in structures if structure.term_id == current_term.pk]
     if not selected:
@@ -2217,9 +2181,6 @@ def compute_family_account_summary(*, guardian, children=None) -> dict[str, Any]
         ).select_related("user", "current_class").distinct()
     rows, total_billed, total_paid = [], Decimal("0"), Decimal("0")
     for child in children:
-        # Newly enrolled children without invoices have no historical ledger
-        # to replay. Avoid constructing the full multi-year history just to
-        # report their current structure charge and zero payment/balance.
         has_invoices = child.invoices.exclude(status="CANCELLED").exists()
         if not has_invoices:
             structure = compute_student_fee_structure_summary(student=child)
@@ -2252,8 +2213,6 @@ def compute_family_account_summary(*, guardian, children=None) -> dict[str, Any]
             "outstanding_balance_display": f"{total_outstanding:+,.2f}"}
 
 
-# Phase 13 — Library Module (spec §20)
-# =============================================================================
 
 def borrow_book(
     *,
@@ -2397,9 +2356,6 @@ def pay_library_fine(
     return borrowing
 
 
-# =============================================================================
-# Phase 14 — Timetable Module (spec §21)
-# =============================================================================
 
 @transaction.atomic
 def create_timetable_slot(
@@ -2608,19 +2564,6 @@ def attach_teacher_to_scheduled_lessons(
     return slots
 
 
-# =============================================================================
-# Phase 15 — Communication Module (spec §22)
-#
-# Channel honesty: EMAIL works for real right now, using Django's
-# configured mail backend (console backend in dev, SMTP in prod — set up
-# since Phase 1). SMS and PUSH are architected — Channel choices,
-# per-delivery status tracking, NotificationPreference opt-in — but not
-# wired to a live provider. Sending to those channels marks the delivery
-# FAILED with a clear "gateway not configured" message rather than
-# pretending to succeed; wiring a real provider (e.g. Africa's Talking or
-# Twilio for SMS, FCM/APNs for push) needs real credentials from the
-# school and should be a dedicated follow-up, not fabricated here.
-# =============================================================================
 
 def _deliver_email(*, notification, delivery) -> None:
     from django.core.mail import send_mail
@@ -2819,7 +2762,6 @@ def mark_notification_read(*, notification) -> None:
         invalidate_notification_cache(notification.recipient_id)
 
 
-# --- Role-aware convenience wrappers matching spec §22's exact examples ---
 
 def notify_result_published(*, student: Student, subject_name: str, request: HttpRequest | None = None):
     """Spec §22 example: Student — "Your Mathematics results have been published." """
@@ -2873,9 +2815,6 @@ def notify_assignment_deadline_approaching(
     )
 
 
-# =============================================================================
-# Phase 17 — Parent/Guardian Portal (spec §18)
-# =============================================================================
 
 def get_children_for_guardian(*, guardian_user: User):
     """Spec §18 'Parent -> Child 1/2/3' -- a parent can have multiple
@@ -2892,9 +2831,6 @@ def get_children_for_guardian(*, guardian_user: User):
     ).distinct().order_by("admission_number")
 
 
-# =============================================================================
-# Phase 18 — Teacher Dashboard (spec §9)
-# =============================================================================
 
 def mark_attendance(
     *,
@@ -3098,9 +3034,6 @@ def record_assessment_marks(
     return updated
 
 
-# =============================================================================
-# Phase 19 — Finance Admin Dashboard (spec §19, §23)
-# =============================================================================
 
 def compute_school_financial_summary(*, school) -> dict[str, Any]:
     """School-wide equivalent of compute_student_account_summary() — same
@@ -3176,9 +3109,6 @@ def compute_school_financial_summary(*, school) -> dict[str, Any]:
     }
 
 
-# =============================================================================
-# Phase 20 — Staff Admin Dashboard (spec §6)
-# =============================================================================
 
 def record_staff_attendance(
     *,
@@ -3366,13 +3296,6 @@ def compute_staff_workload(*, staff: Staff, term) -> dict[str, Any]:
     }
 
 
-# =============================================================================
-# Phase 21 — Academic Admin Dashboard (spec §7).
-# 'Academic Admin must manage academic operations without accessing
-# confidential financial information' — every function here works with
-# Student/Enrollment/Assessment/AttendanceRecord only; nothing in this
-# section imports or queries Invoice/Payment/Refund/FeeStructure.
-# =============================================================================
 
 @transaction.atomic
 def register_student(

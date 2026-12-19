@@ -1,4 +1,3 @@
-# Absolute path: SMS/smsApp/api/views.py
 """
 Spec §25/§26: REST API layer, API-first architecture.
 

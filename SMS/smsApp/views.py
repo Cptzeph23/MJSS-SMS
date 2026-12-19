@@ -1,8 +1,8 @@
-# Absolute path: SMS/smsApp/views.py
 import csv
 import io
 import datetime
 from decimal import Decimal, InvalidOperation
+import re
 from urllib.parse import urlencode
 
 from django.contrib.auth import logout as auth_logout, update_session_auth_hash
@@ -907,17 +907,6 @@ class TranscriptVerifyView(View):
         return HttpResponse("\n".join(lines), content_type="text/plain")
 
 
-# =============================================================================
-# Phase 16 — Student Dashboard (spec §17)
-#
-# "Students cannot modify official academic or financial records" is
-# enforced structurally, not just documented: every view below is
-# read-only except the two explicit, legitimate student actions the spec
-# itself describes — submitting an assignment (LMS submission is not the
-# same as editing a grade) and marking one's own notification read. No
-# view here writes to Assessment/AssessmentMark/SubjectResult/Invoice/
-# Payment/Attendance.
-# =============================================================================
 
 class StudentRequiredMixin(RoleRequiredMixin):
     allowed_roles = [User.Role.STUDENT, User.Role.PARENT]
@@ -980,7 +969,6 @@ class StudentDashboardView(StudentRequiredMixin, TemplateView):
             # including every enrolled subject unconditionally would count
             # not-yet-assessed subjects as a real 0% and skew the average
             # down. This mirrors the same gate assemble_report_data()
-            # (Phase 9) uses for exactly this reason.
             totals = []
             for cs in class_subjects:
                 summary = compute_weighted_average(student, cs, term)
@@ -1677,16 +1665,6 @@ class NotificationFeedView(LoginRequiredMixin, View):
         })
 
 
-# =============================================================================
-# Phase 17 — Parent/Guardian Portal (spec §18). Same self-service,
-# read-mostly shape as the Student Dashboard (Phase 16): every view here
-# derives the parent's children from request.user via
-# services.get_children_for_guardian() — never from a URL parameter — and
-# every per-child page re-checks that the requested child actually
-# belongs to this parent before showing anything. "Parents must not
-# modify official academic records" (spec) — no view here writes to
-# Assessment/AssessmentMark/Attendance/Invoice/Payment.
-# =============================================================================
 
 class ParentRequiredMixin(RoleRequiredMixin):
     allowed_roles = [User.Role.PARENT]
@@ -1904,17 +1882,6 @@ class ParentMarkNotificationReadView(ParentRequiredMixin, View):
         return redirect("dashboard:parent_communication")
 
 
-# =============================================================================
-# Phase 18 — Teacher Dashboard (spec §9)
-#
-# Ownership boundary: every class/subject/assessment-scoped action checks
-# TeachingAssignment.objects.filter(teacher=staff, class_subject=...,
-# is_active=True) before allowing access — a teacher must never be able to
-# manage a class or grade an assessment they aren't actually assigned to,
-# even by guessing a URL. Spec §9 "Teachers must not be able to approve
-# their own final results" is enforced by transition_assessment_workflow()
-# itself (Phase 8), reused here rather than re-implemented.
-# =============================================================================
 
 class TeacherRequiredMixin(RoleRequiredMixin):
     allowed_roles = [User.Role.TEACHER]
@@ -1958,10 +1925,6 @@ class TeacherDashboardView(TeacherRequiredMixin, TemplateView):
 
         from .models import TimetableSlot as TimetableSlotModel
 
-        # Bug fix: this widget is meant to be "what am I teaching today"
-        # (the full week is already available via TeacherTimetableView),
-        # but was previously missing a day_of_week filter entirely and
-        # silently showed the teacher's whole week here instead.
         weekday_map = {
             0: TimetableSlotModel.DayOfWeek.MONDAY, 1: TimetableSlotModel.DayOfWeek.TUESDAY,
             2: TimetableSlotModel.DayOfWeek.WEDNESDAY, 3: TimetableSlotModel.DayOfWeek.THURSDAY,
@@ -2031,6 +1994,11 @@ class TeacherClassRosterView(TeacherRequiredMixin, TemplateView):
         return context
 
 
+def _timetable_period_display_name(name):
+    """Hide generated weekday suffixes; weekdays already label the columns."""
+    return re.sub(r"\s+\((?:MON|TUE|WED|THU|FRI)(?:/(?:MON|TUE|WED|THU|FRI))*\)$", "", name)
+
+
 class TeacherTimetableView(TeacherRequiredMixin, TemplateView):
     """Spec §9 'My timetable'."""
 
@@ -2064,7 +2032,7 @@ class TeacherTimetableView(TeacherRequiredMixin, TemplateView):
             slots_by_period_day.setdefault((slot.period_id, slot.day_of_week), []).append(slot)
         schedule_rows = []
         for (start_time, end_time), interval_periods in periods_by_interval.items():
-            names = list(dict.fromkeys(period.name for period in interval_periods))
+            names = list(dict.fromkeys(_timetable_period_display_name(period.name) for period in interval_periods))
             cells = []
             for day_code, _ in days:
                 day_slots = [
@@ -2073,7 +2041,7 @@ class TeacherTimetableView(TeacherRequiredMixin, TemplateView):
                     for slot in slots_by_period_day.get((period.pk, day_code), [])
                 ]
                 activities = list(dict.fromkeys(
-                    period.name
+                    _timetable_period_display_name(period.name)
                     for period in interval_periods
                     if period.is_break and (not period.days_of_week or day_code in period.days_of_week)
                 ))
@@ -2638,15 +2606,6 @@ class TeacherMarkNotificationReadView(TeacherRequiredMixin, View):
         return redirect("dashboard:teacher_communication")
 
 
-# =============================================================================
-# Phase 19 — Finance Admin Dashboard (spec §19, §23)
-#
-# Spec §23 'Financial and Academic Separation': Finance Admin gets fees,
-# payments, invoices, financial reporting — never grades, assessments, or
-# attendance. Every queryset here is scoped to Invoice/Payment/Refund and
-# minimal student identity (name, admission number); nothing joins into
-# AssessmentMark, SubjectResult, or AttendanceRecord.
-# =============================================================================
 
 class FinanceRequiredMixin(RoleRequiredMixin):
     allowed_roles = [User.Role.MANAGER, User.Role.FINANCE_MANAGER]
@@ -2658,7 +2617,6 @@ class FinanceRequiredMixin(RoleRequiredMixin):
         return context
 
     def get_school(self, request):
-        # Reuse tenant-resolved school from middleware first
         tenant_school = getattr(request, "school", None)
         if tenant_school is not None:
             return tenant_school
@@ -2666,7 +2624,6 @@ class FinanceRequiredMixin(RoleRequiredMixin):
             return request.user.staff_profile.school
         except Exception:
             pass
-        # Legacy fallback — cached to avoid expensive annotation on every request
         from django.core.cache import cache as _cache
         from .models import School
         cache_key = "finance:legacy_school_fallback"
@@ -3131,14 +3088,6 @@ class FinanceAdminRefundsView(FinanceRequiredMixin, TemplateView):
         return redirect("dashboard:finance_refunds")
 
 
-# =============================================================================
-# Phase 20 — Staff Admin Dashboard (spec §6)
-#
-# 'Restrict sensitive HR information to authorized users' — this entire
-# section is gated to STAFF_ADMIN (and Super Admin via RoleRequiredMixin's
-# is_superuser override). No other role's dashboard reads Staff HR fields
-# beyond public-facing display name.
-# =============================================================================
 
 class StaffAdminRequiredMixin(RoleRequiredMixin):
     allowed_roles = [User.Role.SUPER_ADMIN, User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL]
@@ -3741,19 +3690,6 @@ class MyLeaveRequestsView(LoginRequiredMixin, TemplateView):
         return redirect("dashboard:my_leave_requests")
 
 
-# =============================================================================
-# Phase 21 — Academic Admin Dashboard (spec §7)
-#
-# 'Academic Admin must manage academic operations without accessing
-# confidential financial information' — no view in this section imports
-# or queries Invoice/Payment/Refund/FeeStructure/FeeConcession.
-#
-# Two of these views close loops left open since earlier phases: result
-# approval (Phase 8's workflow was fully built/tested but had no
-# Academic Admin-facing view until now) and attendance correction
-# (Phase 6's correct_attendance_record() was built/tested but likewise
-# never had a UI entry point).
-# =============================================================================
 
 class AcademicAdminRequiredMixin(RoleRequiredMixin):
     allowed_roles = [
@@ -3770,7 +3706,6 @@ class AcademicAdminRequiredMixin(RoleRequiredMixin):
         from .models import School
         if hasattr(request.user, "staff_profile"):
             return request.user.staff_profile.school
-        # Compatibility for existing single-school legacy accounts.
         schools = School.objects.filter(is_active=True)
         return schools.first() if schools.count() == 1 else None
 
@@ -4488,10 +4423,11 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
         days = list(TimetableSlot.DayOfWeek.choices)
         preview_rows = [{
             "period": period,
+            "period_display_name": _timetable_period_display_name(period.name),
             "cells": [{
                 "day": day_code,
                 "slots": slots_by_period_day.get((period.pk, day_code), []),
-                "activity": period.name if period.is_break and (
+                "activity": _timetable_period_display_name(period.name) if period.is_break and (
                     not period.days_of_week or day_code in period.days_of_week
                 ) else "",
                 "in_scope": not period.days_of_week or day_code in period.days_of_week,

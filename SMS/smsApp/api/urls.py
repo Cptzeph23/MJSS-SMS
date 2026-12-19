@@ -1,4 +1,3 @@
-# Absolute path: SMS/smsApp/api/urls.py
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenRefreshView, TokenVerifyView
@@ -13,7 +12,6 @@ router.register("attendance", views.AttendanceViewSet, basename="attendance")
 router.register("notifications", views.NotificationViewSet, basename="notification")
 
 urlpatterns = [
-    # Spec §25 example layout: /api/v1/auth/, /api/v1/users/, ...
     path("auth/token/", views.SchoolTokenObtainPairView.as_view(), name="token_obtain_pair"),
     path("auth/token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
     path("auth/token/verify/", TokenVerifyView.as_view(), name="token_verify"),

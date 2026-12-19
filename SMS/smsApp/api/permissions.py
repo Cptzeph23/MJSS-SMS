@@ -1,4 +1,3 @@
-# Absolute path: SMS/smsApp/api/permissions.py
 """
 DRF permission classes.
 

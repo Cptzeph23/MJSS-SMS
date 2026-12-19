@@ -1,4 +1,3 @@
-# Absolute path: SMS/smsApp/validators.py
 """
 Upload validators (spec §27: 'File validation', 'Upload size restrictions').
 
@@ -64,9 +63,6 @@ def validate_file_size(max_mb: int):
 IMAGE_MIME_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 DOCUMENT_MIME_TYPES = IMAGE_MIME_TYPES | {"application/pdf"}
 PDF_MIME_TYPES = {"application/pdf"}
-# Broader set for LMS course materials/resources (spec §10: PDF, Documents,
-# Images, Videos, Presentations) — video and presentation formats aren't
-# images or PDFs, so they need their own allowed set.
 COURSE_MATERIAL_MIME_TYPES = DOCUMENT_MIME_TYPES | {
     "video/mp4", "video/webm", "video/quicktime",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",  # .pptx
@@ -149,17 +145,12 @@ def validate_upload(
     if uploaded_file is None:
         return None
 
-    # Validate file size
     size_validator = MaxFileSizeValidator(size_limit_mb)
     size_validator(uploaded_file)
 
-    # Validate file content
     content_validator(uploaded_file)
 
-    # Rename: extract extension and generate a new name without the original filename
-    # This prevents info leaks and avoids relying on the filename for type detection
     _, ext = os.path.splitext(uploaded_file.name)
-    # Generate a random component; Django's default upload_to will prepend the path
     new_name = f"{uuid.uuid4().hex}{ext}"
     uploaded_file.name = new_name
 
@@ -172,9 +163,6 @@ class FileValidationError(ValidationError):
 
 # Map MIME types / categories for LMS materials
 COURSE_MATERIAL_TYPE_TO_CATEGORY = {
-    # Values must match CourseMaterial.MaterialType, whose stored choice
-    # values are uppercase. The previous lowercase keys caused every file
-    # upload from the dashboard to be rejected before validation/storage.
     "PDF": PDF_MIME_TYPES,
     "IMAGE": IMAGE_MIME_TYPES,
     "DOCUMENT": DOCUMENT_MIME_TYPES,

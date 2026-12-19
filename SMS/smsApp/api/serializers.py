@@ -1,4 +1,3 @@
-# Absolute path: SMS/smsApp/api/serializers.py
 from rest_framework import serializers
 
 from smsApp.models import (

@@ -1,4 +1,3 @@
-# Absolute path: SMS/smsApp/tests.py
 import datetime
 from io import BytesIO
 from decimal import Decimal
@@ -338,10 +337,6 @@ class AuthAndDashboardTests(TestCase):
         self.assertRedirects(response, reverse("dashboard:super_admin"))
 
     def test_non_super_admin_router_redirects_to_coming_soon(self):
-        # Teacher (Phase 18), Finance Admin/Accountant (Phase 19), Staff
-        # Admin (Phase 20), and Academic Admin (Phase 21) now all have
-        # real dashboards — use a role that genuinely has no dashboard
-        # built yet (Department Head) to test the fallback path.
         department_head = User.objects.create_user(
             username="depthead1", password="pass12345", role=User.Role.DEPARTMENT_HEAD
         )
@@ -1899,12 +1894,6 @@ class LibraryTests(TestCase):
         borrowing = borrow_book(
             book_copy=self.copy1, student=self.student, issued_by=self.librarian,
         )
-        # Force the due date into the past to simulate lateness. Uses the
-        # same timezone.localtime(timezone.now()).date() the service uses
-        # (not datetime.date.today()) — regression guard for a real bug
-        # where timezone.now().date() returned the UTC calendar date
-        # instead of the school's configured local date, silently causing
-        # an off-by-one-day fine during Nairobi's 00:00-03:00 local window.
         today = timezone.localtime(timezone.now()).date()
         borrowing.due_date = today - datetime.timedelta(days=3)
         borrowing.save(update_fields=["due_date"])
@@ -1967,8 +1956,6 @@ class LibraryTests(TestCase):
             user=student_user2, school=self.school, admission_number="ADM952",
             admission_date=datetime.date(2026, 1, 10),
         )
-        # Bypass the service-layer status check to confirm the DB itself
-        # enforces at most one active (unreturned) borrowing per copy.
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
                 Borrowing.objects.create(
@@ -2217,8 +2204,6 @@ class CommunicationTests(TestCase):
         self.assertIn("not configured", sms_delivery.error_message)
 
     def test_disabled_channel_is_not_attempted_at_all(self):
-        # Default NotificationPreference has email_enabled=True but let's
-        # explicitly disable it and confirm no delivery row is created.
         NotificationPreference.objects.create(user=self.student_user, email_enabled=False)
         notification = send_notification(
             recipient=self.student_user, notification_type="OTHER",
@@ -2328,7 +2313,6 @@ class StudentDashboardTests(TestCase):
             academic_year=self.academic_year,
         )
 
-        # A second, unrelated student — used for ownership-boundary tests.
         self.other_student_user = User.objects.create_user(
             username="dashstudent2", password="pass12345", role=User.Role.STUDENT,
         )
@@ -2492,7 +2476,6 @@ class ParentDashboardTests(TestCase):
             relationship="Mother", phone_number="+254700000000",
         )
 
-        # Two children linked to this parent (spec §18 "Parent -> Child 1/2").
         self.child1_user = User.objects.create_user(
             username="parentchild1", password="pass12345", role=User.Role.STUDENT,
         )
@@ -2825,7 +2808,6 @@ class TeacherDashboardTests(TestCase):
             class_subject=self.class_subject, teacher=self.teacher, term=self.term
         )
 
-        # A second class/subject this teacher is NOT assigned to.
         subject2 = Subject.objects.create(school=self.school, code="ENG", name="English")
         self.other_class_subject = ClassSubject.objects.create(
             class_group=self.class_group, subject=subject2
@@ -2874,8 +2856,6 @@ class TeacherDashboardTests(TestCase):
             school=self.school, name="Period 2",
             start_time=datetime.time(8, 40), end_time=datetime.time(9, 20), order=2,
         )
-        # Need a second teaching assignment/class_subject pairing to avoid
-        # the class-double-booking constraint on the same class_group.
         other_ta = TeachingAssignment.objects.create(
             class_subject=self.other_class_subject, teacher=self.teacher, term=self.term
         )
@@ -3168,8 +3148,6 @@ class TeacherDashboardTests(TestCase):
             class_subject=self.class_subject, term=self.term, title="Essay Upload",
             deadline=timezone.now() + datetime.timedelta(days=30),
         )
-        # setUp() logs in as the teacher; switch to the student for this
-        # student-facing submission action.
         self.client.logout()
         self.client.login(username=self.student.user.username, password="pass12345")
         essay = SimpleUploadedFile(

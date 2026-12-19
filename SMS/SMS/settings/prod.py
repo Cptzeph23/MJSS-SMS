@@ -68,16 +68,7 @@ EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=True)
 EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
 EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default="")
 
-# ---------------------------------------------------------------------------
-# Media storage — Supabase Storage, required in production (Phase 23,
-# spec §41). Deliberately NO fallback to local filesystem storage here:
-# Render's (and most PaaS) filesystem is ephemeral — anything written to
-# local disk is gone on the next deploy or restart. Silently falling back
-# would mean uploaded student photos, report cards, and transcripts
-# randomly disappearing in production. Fail loudly at settings-load time
-# instead, with an actionable message, rather than a cryptic boto3
-# connection error the first time someone uploads a file.
-# ---------------------------------------------------------------------------
+# Production storage must fail loudly when Supabase is not configured.
 if not (
     SUPABASE_STORAGE_ENDPOINT_URL
     and SUPABASE_STORAGE_ACCESS_KEY_ID

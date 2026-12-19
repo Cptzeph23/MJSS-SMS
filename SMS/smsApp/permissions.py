@@ -1,4 +1,3 @@
-# Absolute path: SMS/smsApp/permissions.py
 """
 Access control helpers.
 

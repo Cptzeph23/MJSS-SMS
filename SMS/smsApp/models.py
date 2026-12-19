@@ -1,20 +1,4 @@
-"""
-Absolute path: SMS/smsApp/models.py
 
-Phase 1B — Custom User model + RBAC foundation.
-
-Design notes:
-- `role` is a coarse label used for dashboard routing / UI branching
-  (e.g. "show Finance Admin sidebar").
-- Actual authorization decisions (§4 of spec) must use Django's
-  built-in Group + Permission framework, NOT `role` alone — this
-  satisfies "use permissions in addition to roles, do not rely
-  solely on hard-coded role checks."
-- Fine-grained permissions (students.view, results.approve, etc.)
-  are declared via `Meta.permissions` on the relevant domain models
-  as those apps are built (Phase 3+), then attached to Groups
-  matching each Role via the admin or a data migration.
-"""
 from decimal import Decimal
 import uuid
 
@@ -75,12 +59,6 @@ class User(AbstractUser):
         return f"{self.get_full_name() or self.username} ({self.get_role_display()})"
 
     def save(self, *args, **kwargs):
-        # `createsuperuser` (and any code setting is_superuser=True) has no
-        # concept of our custom `role` field, so it silently keeps the
-        # model default (STUDENT). Self-correct here so is_superuser and
-        # role never disagree — otherwise role-based routing/permission
-        # checks (DashboardRouterView, RoleRequiredMixin) misclassify
-        # superusers as students.
         if self.is_superuser:
             self.role = self.Role.SUPER_ADMIN
         super().save(*args, **kwargs)
@@ -101,14 +79,6 @@ ASSIGNABLE_USER_ROLE_CHOICES = tuple(
 )
 
 
-# =============================================================================
-# Phase 2 — Academic structure
-# Hierarchy (spec §7): AcademicYear → Term → Department → Program → Class
-#                      → Subject/Course → Teacher
-# School/Campus/Stream are siblings supporting that hierarchy (spec §24).
-# Multi-school scalability (spec §3 "Scalability") is built in now via the
-# School FK on every node, even though the first deployment serves one school.
-# =============================================================================
 
 RESERVED_SCHOOL_SUBDOMAINS = {"www", "api", "admin", "static", "media"}
 
@@ -440,11 +410,6 @@ class Stream(models.Model):
         return f"{self.class_group.name} - {self.name}"
 
 
-# =============================================================================
-# Phase 3 — People: Guardian, Student, Staff
-# Spec refs: §6 (Staff management), §7 (Student management), §24 (DB design),
-#            §36 (unique admission number), §39 (multi-school readiness)
-# =============================================================================
 
 class Guardian(models.Model):
     """Parent/Guardian contact record. Deliberately NOT a `User` by default —
@@ -699,11 +664,6 @@ class StaffQualification(models.Model):
         return f"{self.title} - {self.staff}"
 
 
-# =============================================================================
-# Phase 4 — Audit logging + login history
-# Spec refs: §5 (audit logs), §27 (audit logging as a security requirement),
-#            §33 (audit logging), §37/§38 (never silently change data)
-# =============================================================================
 
 class AuditLog(models.Model):
     """Generic audit trail. Rows are written via `smsApp.services.log_audit()`
@@ -772,20 +732,6 @@ class LoginHistory(models.Model):
         return f"{self.user} - {status} @ {self.created_at:%Y-%m-%d %H:%M}"
 
 
-# =============================================================================
-# Phase 5 — Curriculum: Subject/Course, class assignment, teaching
-# assignment, enrollment.
-# Spec refs: §7 (Enrollment), §8 (Curriculum Management), §9 (Teacher
-# Dashboard "My classes/My subjects").
-#
-# Design: `Subject` is the catalog definition (reusable across classes/years).
-# `ClassSubject` is "assign courses to classes" (§8) — which subjects are
-# taught in which class. `TeachingAssignment` is "assign teachers" (§8) —
-# who teaches a given ClassSubject in a given Term. `Enrollment` is the
-# student-facing record (§7) — which students are actually taking it.
-# Splitting these four instead of one wide table keeps each concern testable
-# independently and matches §3 "Separation of concerns".
-# =============================================================================
 
 class Subject(models.Model):
     """Catalog entry — spec §8: code, name, description, credit hours,
@@ -938,15 +884,6 @@ class Enrollment(models.Model):
         return f"{self.student} - {self.class_subject} ({self.academic_year})"
 
 
-# =============================================================================
-# Phase 6 — Attendance
-# Spec ref §11: teacher marks Present/Absent/Late per class+subject+date;
-# Academic Admin can view/correct with "appropriate permissions"; students
-# and parents can view. Split into Session (the roll-call event) + Record
-# (per-student outcome) so "has today's attendance been taken for this
-# class/subject" is a single indexed lookup, and so corrections touch one
-# student's row without re-writing the whole day's roll call.
-# =============================================================================
 
 class AttendanceSession(models.Model):
     """One roll-call event: a specific ClassSubject on a specific date.
@@ -1026,13 +963,6 @@ class AttendanceRecord(models.Model):
         return f"{self.student} - {self.status} ({self.session.date})"
 
 
-# =============================================================================
-# Phase 7 — Assessment & Grading engine
-# Spec refs: §12 (Assessment/Examination — configurable weighting, never
-# hard-coded percentages), §13 (Grading Engine — configurable grade bands,
-# never hard-coded grades; ranking configurable per school, see
-# School.enable_position_ranking above).
-# =============================================================================
 
 class AssessmentType(models.Model):
     """Catalog entry — spec §12 examples: CAT, Assignment, Quiz, Midterm,
@@ -1206,7 +1136,6 @@ class Assessment(models.Model):
         blank=True, null=True,
     )
 
-    # --- Phase 8: Result Processing Workflow (spec §14) ---
     # DRAFT -> SUBMITTED -> REVIEWED -> VERIFIED -> APPROVED -> PUBLISHED,
     # enforced strictly in order by services.transition_assessment_workflow().
     # `is_published` is kept as a fast boolean flag for read-heavy queries
@@ -1375,17 +1304,6 @@ class ResultAmendmentRequest(models.Model):
         return f"{self.assessment_mark} - {self.original_mark} -> {self.proposed_mark} ({self.status})"
 
 
-# =============================================================================
-# Phase 9 — Report Book System
-# Spec ref §15: professional, configurable report generation. "Configurable"
-# is implemented as structured toggles/choices on ReportTemplate (which
-# sections to show, which HTML template file to render with) rather than
-# letting schools submit raw template markup — free-text template injection
-# would be a server-side template injection risk. The *business logic*
-# (services.assemble_report_data) never hard-codes layout; only the
-# presentation template (templates/reports/*.html) does, and which file to
-# use is itself configurable per school via `template_key`.
-# =============================================================================
 
 class ReportTemplate(models.Model):
     """One school may want different layouts for different purposes (e.g.
@@ -1396,8 +1314,6 @@ class ReportTemplate(models.Model):
 
     class TemplateKey(models.TextChoices):
         DEFAULT = "DEFAULT", "Default"
-        # Additional layouts are added here as new template files ship —
-        # never by accepting an arbitrary path from user input.
 
     school = models.ForeignKey(
         School, on_delete=models.CASCADE, related_name="report_templates"
@@ -1487,25 +1403,6 @@ class ReportCard(models.Model):
         return f"{self.student} - {self.term}"
 
 
-# =============================================================================
-# Phase 10 — Transcript System
-# Spec ref §16: cumulative academic record (course history, GPA, CGPA,
-# academic/graduation status), generated as a "secure PDF document".
-#
-# "Secure" isn't elaborated further in the spec, so this implements the
-# common, defensible interpretation: each Transcript gets a unique
-# verification_code (UUID) and a content_hash so a third party (employer,
-# other institution) can confirm authenticity via services.verify_transcript()
-# without needing the full document. This is separate from, and doesn't
-# preclude, adding PDF password-encryption later if a specific policy is set.
-#
-# Unlike ReportCard (recomputed fresh from live data each time — a term
-# report changes as marks are corrected), Transcript rows are snapshotted
-# at generation time into TranscriptEntry. A transcript is closer to a
-# permanent record: if grading schemes or subject names change later, a
-# previously issued transcript must still read exactly as it did when
-# issued.
-# =============================================================================
 
 class Transcript(models.Model):
     class GraduationStatus(models.TextChoices):
@@ -1522,8 +1419,8 @@ class Transcript(models.Model):
     )
     generated_at = models.DateTimeField(auto_now_add=True)
 
-    # Snapshots of student status at generation time — spec §16 "Academic
-    # status", "Graduation status". Stored, not read live, so a transcript
+    # Snapshots of student status at generation time. Stored, not read live,
+    # so a transcript
     # remains accurate even if the student's status changes afterward.
     academic_status = models.CharField(max_length=15, choices=Student.Status.choices)
     graduation_status = models.CharField(
@@ -1591,14 +1488,6 @@ class TranscriptEntry(models.Model):
         return f"{self.subject_name} - {self.term_label} ({self.transcript.student})"
 
 
-# =============================================================================
-# Phase 11 — LMS Module (spec §10)
-# Scope note: consistent with Phases 5-8 (Curriculum, Attendance, Assessment,
-# Results), this phase builds the data model + business-logic layer.
-# Interactive UI (submit-assignment forms, quiz-taking screens, discussion
-# threads) is deferred to the Teacher/Student dashboard build-out, same
-# pattern used throughout this project.
-# =============================================================================
 
 class CourseMaterial(models.Model):
     """Spec §10 'Course content': PDF, Documents, Images, Videos, Links,
@@ -1762,7 +1651,7 @@ class AssignmentSubmission(models.Model):
 
 
 # -----------------------------------------------------------------------
-# Quizzes (spec §10): MCQ, True/False, Short answer, Multiple-answer.
+# Quizzes: MCQ, True/False, Short answer, Multiple-answer.
 # Automatic marking where appropriate — objective question types
 # (MCQ/TRUE_FALSE/MULTIPLE_ANSWER) auto-grade; SHORT_ANSWER always needs
 # manual grading since free text can't be reliably auto-marked.
@@ -1942,7 +1831,7 @@ class QuizAnswer(models.Model):
 
 
 # -----------------------------------------------------------------------
-# Discussions (spec §10): course discussions, teacher announcements,
+# Discussions: course discussions, teacher announcements,
 # student questions, replies.
 # -----------------------------------------------------------------------
 
@@ -1993,28 +1882,6 @@ class DiscussionReply(models.Model):
         return f"Reply by {self.author} on {self.discussion}"
 
 
-# =============================================================================
-# Phase 12 — Finance (spec §19, §23, §38)
-#
-# §23 'Financial and Academic Separation': Finance Admin must see fees,
-# payments, invoices, financial reporting — never academic grades — and
-# must see only the minimum student identity needed to process accounts.
-# These models don't FK into Assessment/AssessmentMark/GradingScheme at
-# all, by design, so a Finance Admin-scoped view/serializer can never
-# accidentally join into academic data. Enforcement of the *view-layer*
-# boundary (which fields a Finance Admin's screens expose) lands with the
-# Finance Admin dashboard build-out; this data layer just makes the leak
-# structurally impossible rather than policy-only.
-#
-# §38 'Financial Data Integrity': "Payments should never be casually
-# deleted. Prefer reversal/refund/adjustment/correction over destructive
-# deletion." Payment and Invoice have no soft-delete/cancel path that
-# removes rows — Refund and FinancialAdjustment are additive, linked
-# records instead. "Every financial transaction should have a unique
-# identifier" / "Receipts should have unique numbers" -> invoice_number,
-# payment_number, and receipt_number are all unique, auto-generated in
-# save() if left blank.
-# =============================================================================
 
 def _generate_unique_code(prefix: str) -> str:
     """Simple collision-safe identifier generator used for invoice/payment/
@@ -2483,9 +2350,6 @@ class FinancialAdjustment(models.Model):
         return f"{self.get_adjustment_type_display()} {self.amount} ({self.invoice.invoice_number})"
 
 
-# =============================================================================
-# Phase 13 — Library Module (spec §20)
-# =============================================================================
 
 class LibrarySettings(models.Model):
     """Spec §3 'do not hard-code' — loan period and fine rate are
@@ -2696,18 +2560,6 @@ class Borrowing(models.Model):
         return f"{self.book_copy} - {borrower} ({self.status})"
 
 
-# =============================================================================
-# Phase 14 — Timetable Module (spec §21)
-# Design: TimetableSlot reuses TeachingAssignment (Phase 5) rather than
-# taking separate teacher/class_subject inputs — a lesson can only be
-# scheduled for a pairing that's already a validated "this teacher teaches
-# this subject to this class this term" record. `teacher`/`class_group`/
-# `term` are denormalized copies auto-populated from teaching_assignment
-# in save() (never set independently) purely so Django can express real
-# DB-level UniqueConstraints on them — composite constraints can't reach
-# through a FK join, so this redundancy buys genuine double-booking
-# prevention at the database layer, not just an application-level check.
-# =============================================================================
 
 class Room(models.Model):
     class RoomType(models.TextChoices):
@@ -2797,8 +2649,6 @@ class TimetableSlot(models.Model):
     day_of_week = models.CharField(max_length=3, choices=DayOfWeek.choices)
     period = models.ForeignKey(Period, on_delete=models.CASCADE, related_name="timetable_slots")
 
-    # Denormalized from teaching_assignment — see module docstring above.
-    # Never set these directly; save() derives them every time.
     term = models.ForeignKey(Term, on_delete=models.CASCADE, related_name="timetable_slots", editable=False)
     teacher = models.ForeignKey(
         Staff, on_delete=models.CASCADE, related_name="timetable_slots",
@@ -2843,16 +2693,6 @@ class TimetableSlot(models.Model):
         super().save(*args, **kwargs)
 
 
-# =============================================================================
-# Phase 15 — Communication Module (spec §22)
-# Spec: "SMS-ready architecture", "Push notification-ready architecture" —
-# the schema below supports these channels; only IN_APP and EMAIL actually
-# send anything (Django's own mail backend). SMS/PUSH create a
-# NotificationDelivery row with status PENDING and stay unsent until real
-# gateway credentials (e.g. Africa's Talking, Twilio, FCM) are configured —
-# same honest "architected, not fabricated" approach used for M-Pesa in
-# Phase 12. See services.send_notification() docstring for specifics.
-# =============================================================================
 
 class NotificationPreference(models.Model):
     """Per-user opt-in/out per channel. IN_APP defaults on (it's the core,
@@ -2999,18 +2839,6 @@ class NotificationDelivery(models.Model):
         return f"{self.notification} via {self.channel} ({self.status})"
 
 
-# =============================================================================
-# Phase 20 — Staff Admin Dashboard (spec §6)
-#
-# Scope note: 'Staff management' (create/edit/deactivate, profiles, IDs,
-# departments, job titles, employment status, qualifications, documents,
-# emergency contacts) reuses Staff/StaffQualification/Department entirely
-# from Phase 3 — no new models needed there. 'Workload' reuses
-# TeachingAssignment/TimetableSlot from Phase 5/14. Only 'Staff attendance'
-# and 'Leave management' need new models, below. 'Staff performance'
-# (appraisals, training records) is explicitly deferred — a distinct HR
-# feature area, not required for the rest of this phase to function.
-# =============================================================================
 
 class StaffAttendanceRecord(models.Model):
     """Spec §6 'Staff attendance': attendance/absence/late arrival/early

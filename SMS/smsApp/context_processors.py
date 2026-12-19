@@ -25,8 +25,6 @@ def _school_for_request(request):
     if not request.user.is_authenticated:
         return getattr(request, "school", None)
 
-    # TenantMiddleware has already validated this host/user pairing. Reuse its
-    # resolved object instead of repeating profile and school lookups.
     tenant_school = getattr(request, "school", None)
     if tenant_school is not None:
         return tenant_school
@@ -64,14 +62,11 @@ def dashboard_notifications(request):
     cache_key = _notification_cache_key(request.user.pk)
     cached = cache.get(cache_key)
     if cached is None:
-        # Single query with annotation instead of two separate queries
         qs = Notification.objects.filter(
             recipient_id=request.user.pk
         ).only("id", "title", "message", "is_read", "created_at").order_by("-created_at")[:8]
         rows = list(qs)
         unread = sum(1 for r in rows if not r.is_read)
-        # If all 8 are read, we might have more unread ones not in this slice.
-        # Only run the count query if needed.
         if unread == 0 and rows:
             unread = Notification.objects.filter(
                 recipient_id=request.user.pk, is_read=False

@@ -88,9 +88,6 @@ TEMPLATES = [
 WSGI_APPLICATION = "SMS.wsgi.application"
 ASGI_APPLICATION = "SMS.asgi.application"
 
-# ---------------------------------------------------------------------------
-# Custom user model (RBAC foundation — Phase 1B)
-# ---------------------------------------------------------------------------
 AUTH_USER_MODEL = "smsApp.User"
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -100,23 +97,12 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
-# Auth redirect targets (spec §4-§19: role-based dashboard routing).
 LOGIN_URL = "dashboard:login"
 LOGIN_REDIRECT_URL = "dashboard:home"
 LOGOUT_REDIRECT_URL = "dashboard:login"
 
-# ---------------------------------------------------------------------------
-# Cache (Phase 24, spec §41 lists REDIS_URL as an expected env var). Used
-# for rate limiting (spec §27) — login lockout and DRF throttling both
-# need a cache shared across worker processes to actually be effective;
 # Django's default LocMemCache is per-process and would let an attacker
 # bypass a lockout just by hitting a different gunicorn worker.
-#
-# REDIS_URL unset -> LocMemCache, so a fresh clone still runs without
-# Redis installed (dev convenience, same principle as Phase 1's sqlite
-# fallback for DATABASE_URL). REDIS_URL set -> Redis, required in
-# practice for prod to have real cross-worker rate limiting.
-# ---------------------------------------------------------------------------
 REDIS_URL = env("REDIS_URL", default="")
 if REDIS_URL:
     CACHES = {
@@ -141,9 +127,6 @@ TIME_ZONE = env("TIME_ZONE", default="Africa/Nairobi")
 USE_I18N = True
 USE_TZ = True
 
-# ---------------------------------------------------------------------------
-# Static / Media (local defaults — overridden by Supabase Storage in Phase 17)
-# ---------------------------------------------------------------------------
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]
@@ -163,12 +146,6 @@ MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 CONN_MAX_AGE = 600
 
-# =============================================================================
-# Phase 22 — REST API (spec §25/§26). API-first: this exposes the same
-# service-layer functions the Django template views already call (Phases
-# 4-21), never duplicating business logic — see smsApp/api/views.py.
-# =============================================================================
-
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
@@ -182,8 +159,8 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 25,
-    # Spec §27 'Rate limiting where appropriate'. Anonymous throttling
-    # matters most on /api/v1/auth/token/ (credential-stuffing target);
+    # Anonymous throttling matters most on /api/v1/auth/token/
+    # (credential-stuffing target);
     # authenticated throttling is a general abuse backstop, generous
     # enough that no legitimate dashboard/app usage should ever hit it.
     "DEFAULT_THROTTLE_CLASSES": (
@@ -197,10 +174,8 @@ REST_FRAMEWORK = {
 }
 
 SIMPLE_JWT = {
-    # Short-lived access token + longer refresh token is the standard
-    # mobile-client pattern (spec §26 'Flutter readiness') — access
-    # tokens expiring quickly limits the blast radius of a leaked token
-    # on a phone, while the refresh token keeps the user logged in.
+    # Short-lived access tokens limit the blast radius of leaked credentials,
+    # while longer-lived refresh tokens keep the user logged in.
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
     "ROTATE_REFRESH_TOKENS": True,
@@ -217,19 +192,6 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "SCHEMA_PATH_PREFIX": r"/api/v1",
 }
-
-# =============================================================================
-# Phase 23 — Supabase Storage (spec §41 'Deployment', §42 'Environment
-# Configuration'). Read here; actually wired to django-storages'
-# S3Boto3Storage in dev.py/prod.py, not here, since dev and prod make
-# different decisions about whether to use it (see those files).
-#
-# IMPORTANT: these are dedicated S3-protocol access keys generated in
-# the Supabase dashboard under Storage -> S3 Connection — NOT the same
-# as SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY (those authenticate
-# against Supabase's REST/GraphQL API, not the S3-compatible Storage
-# API this settings block talks to).
-# =============================================================================
 
 SUPABASE_STORAGE_ENDPOINT_URL = env(
     "SUPABASE_STORAGE_ENDPOINT_URL", default=""
