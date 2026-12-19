@@ -122,9 +122,9 @@ class TenantMiddleware:
 
 
 class AccountSecurityMiddleware:
-    """Enforce temporary-password rotation and short browser idle sessions."""
+    """Enforce temporary-password rotation and browser idle sessions."""
 
-    IDLE_TIMEOUT_SECONDS = 300
+    IDLE_TIMEOUT_SECONDS = 900
     WARNING_GRACE_SECONDS = 10
 
     def __init__(self, get_response):
@@ -148,7 +148,7 @@ class AccountSecurityMiddleware:
             last_seen = cache.get(cache_key)
             now = timezone.now().timestamp()
             # Keep the timestamp for the session's full lifetime so an old
-            # timestamp remains detectable after the five-minute idle window.
+            # timestamp remains detectable after the idle window.
             timeout = getattr(settings, "SESSION_COOKIE_AGE", 1209600)
             is_keepalive = path == "/session/keep-alive/"
             is_background_poll = request.headers.get("X-Requested-With") == "XMLHttpRequest" and not is_keepalive

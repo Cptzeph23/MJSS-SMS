@@ -321,10 +321,10 @@
   function pingSession(){if(Date.now()-lastKeepAlive<120000)return;const csrf=document.querySelector('#session-csrf-form [name=csrfmiddlewaretoken]').value;fetch("{% url 'dashboard:keep_alive' %}",{method:'POST',headers:{'X-CSRFToken':csrf,'X-Requested-With':'XMLHttpRequest'}}).then(response=>{if(response.ok)lastKeepAlive=Date.now();}).catch(()=>{});}
   function logoutNow(){location.href="{% url 'dashboard:logout' %}";}
   function warn(){remaining=10;countNode.textContent=remaining;modal.show();countdownTimer=setInterval(()=>{remaining--;countNode.textContent=Math.max(remaining,0);},1000);logoutTimer=setTimeout(logoutNow,10000);}
-  function schedule(){clearTimers();warningTimer=setTimeout(warn,300000);}
+  function schedule(){clearTimers();warningTimer=setTimeout(warn,900000);}
   ['pointerdown','keydown','touchstart','wheel','click'].forEach(name=>document.addEventListener(name,()=>{if(modalNode.classList.contains('show'))return;lastActivity=Date.now();schedule();pingSession();},{passive:true}));
   stay.addEventListener('click',()=>{const csrf=document.querySelector('#session-csrf-form [name=csrfmiddlewaretoken]').value;stay.disabled=true;fetch("{% url 'dashboard:keep_alive' %}",{method:'POST',headers:{'X-CSRFToken':csrf,'X-Requested-With':'XMLHttpRequest'}}).then(response=>{if(!response.ok)throw new Error();lastKeepAlive=Date.now();clearTimers();modal.hide();lastActivity=Date.now();schedule();}).catch(logoutNow).finally(()=>{stay.disabled=false;});});
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-lastActivity>=300000&&!modalNode.classList.contains('show'))warn();});
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-lastActivity>=900000&&!modalNode.classList.contains('show'))warn();});
   schedule();
 })();
 </script>
