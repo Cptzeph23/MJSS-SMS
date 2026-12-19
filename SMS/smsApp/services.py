@@ -3148,24 +3148,68 @@ def submit_leave_request(
     leave_type: str,
     start_date,
     end_date,
+    start_time=None,
+    end_time=None,
     reason: str = "",
     request: HttpRequest | None = None,
 ):
     """Spec §6 'Staff submits leave request.' First step of the workflow."""
     from .models import LeaveRequest
 
+    try:
+        start_date = datetime.date.fromisoformat(str(start_date))
+        end_date = datetime.date.fromisoformat(str(end_date))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Enter valid leave start and end dates.") from exc
+    if leave_type not in LeaveRequest.LeaveType.values:
+        raise ValueError("Select a valid leave type.")
     if end_date < start_date:
         raise ValueError("Leave end date cannot be before the start date.")
+    start_time = start_time or None
+    end_time = end_time or None
+    if bool(start_time) != bool(end_time):
+        raise ValueError("Enter both a start time and end time, or leave both blank for full days.")
+    try:
+        start_time = datetime.time.fromisoformat(str(start_time)) if start_time else None
+        end_time = datetime.time.fromisoformat(str(end_time)) if end_time else None
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Enter valid leave start and end times.") from exc
+    if start_date == end_date and start_time and end_time and end_time <= start_time:
+        raise ValueError("For a single-day leave request, the end time must be later than the start time.")
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("Provide a reason for the leave request.")
 
     leave_request = LeaveRequest.objects.create(
         staff=staff, leave_type=leave_type, start_date=start_date,
-        end_date=end_date, reason=reason,
+        end_date=end_date, start_time=start_time, end_time=end_time, reason=reason,
     )
     log_audit(
         actor=staff.user, action=AuditLog.Action.CREATE, request=request,
         target_model="LeaveRequest", target_object_id=leave_request.pk,
         description=f"{staff} requested {leave_type} leave ({start_date} to {end_date})",
     )
+    reviewers = User.objects.filter(
+        role__in=[User.Role.MANAGER, User.Role.PRINCIPAL],
+        is_active=True, is_locked=False,
+        staff_profile__school=staff.school, staff_profile__is_active=True,
+    ).distinct()
+    time_summary = (
+        f" ({start_time.strftime('%H:%M')}–{end_time.strftime('%H:%M')})"
+        if start_time and end_time else " (full days)"
+    )
+    for reviewer in reviewers:
+        send_notification(
+            recipient=reviewer, notification_type="OTHER",
+            title="Teacher leave request pending",
+            body=(
+                f"{staff.user.get_full_name() or staff.user.username} requested "
+                f"{leave_request.get_leave_type_display()} from {start_date} to {end_date}"
+                f"{time_summary} ({leave_request.duration_display}). Review it in Leave Requests."
+            ),
+            related_model="LeaveRequest", related_object_id=leave_request.pk,
+            request=request,
+        )
     return leave_request
 
 
@@ -3196,17 +3240,23 @@ def decide_leave_request(
     leave_request.decision_notes = decision_notes
     leave_request.save()
 
+    leave_time_summary = (
+        f"{leave_request.start_time:%H:%M}–{leave_request.end_time:%H:%M}"
+        if leave_request.start_time and leave_request.end_time else "full days"
+    )
     send_notification(
         recipient=leave_request.staff.user,
         notification_type="OTHER",
         title=f"Leave Request {leave_request.get_status_display()}",
         body=(
             f"Your {leave_request.get_leave_type_display()} request "
-            f"({leave_request.start_date} to {leave_request.end_date}) "
+            f"({leave_request.start_date} to {leave_request.end_date}; "
+            f"{leave_time_summary}; {leave_request.duration_display}) "
             f"was {leave_request.get_status_display().lower()}."
             + (f" Note: {decision_notes}" if decision_notes else "")
         ),
-        channels=["EMAIL"], request=request,
+        channels=["EMAIL"], related_model="LeaveRequest",
+        related_object_id=leave_request.pk, request=request,
     )
 
     log_audit(

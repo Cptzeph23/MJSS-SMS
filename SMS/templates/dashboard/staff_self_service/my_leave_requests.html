@@ -1,50 +1,34 @@
-<!-- Absolute path: SMS/templates/dashboard/staff_self_service/my_leave_requests.html -->
-{% extends "base.html" %}
+{% extends "dashboard/teacher/_teacher_base.html" %}
 {% block title %}My Leave Requests — SMS{% endblock %}
-
-{% block breadcrumbs %}
-    <li class="breadcrumb-item"><a href="{% url 'dashboard:home' %}">Dashboard</a></li>
-    <li class="breadcrumb-item active">My Leave Requests</li>
-{% endblock %}
-
+{% block breadcrumbs %}<li class="breadcrumb-item"><a href="{% url 'dashboard:teacher_dashboard' %}">Teacher Dashboard</a></li><li class="breadcrumb-item active">My Leave Requests</li>{% endblock %}
 {% block content %}
-<h3 class="mb-4">My Leave Requests</h3>
+<div class="mb-4"><h3 class="mb-1">My Leave Requests</h3><p class="text-muted mb-0">Submit a request and follow its approval status here.</p></div>
 
 <div class="card sms-stat-card p-3 mb-4">
-    <div class="text-muted small mb-2">Submit a Leave Request</div>
-    <form method="post" class="row g-2">
+    <h5 class="mb-3">Request leave</h5>
+    <form method="post" class="row g-3 align-items-end">
         {% csrf_token %}
-        <div class="col-md-3">
-            <select name="leave_type" class="form-select" required>
-                {% for value, label in leave_types %}
-                    <option value="{{ value }}">{{ label }}</option>
-                {% endfor %}
-            </select>
-        </div>
-        <div class="col-md-3"><input type="date" name="start_date" class="form-control" required></div>
-        <div class="col-md-3"><input type="date" name="end_date" class="form-control" required></div>
-        <div class="col-md-3"><button type="submit" class="btn btn-primary w-100">Submit</button></div>
-        <div class="col-12"><textarea name="reason" class="form-control" placeholder="Reason" rows="2"></textarea></div>
+        <div class="col-md-4"><label class="form-label" for="leave-type">Leave type</label><select id="leave-type" name="leave_type" class="form-select" required>{% for value,label in leave_types %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+        <div class="col-md-4"><label class="form-label" for="leave-start-date">Start date</label><input id="leave-start-date" type="date" name="start_date" class="form-control" required></div>
+        <div class="col-md-4"><label class="form-label" for="leave-end-date">End date</label><input id="leave-end-date" type="date" name="end_date" class="form-control" required></div>
+        <div class="col-md-3"><label class="form-label" for="leave-start-time">Start time <span class="text-muted">(optional)</span></label><input id="leave-start-time" type="time" name="start_time" class="form-control"><div class="form-text">Leave both time fields blank for full days.</div></div>
+        <div class="col-md-3"><label class="form-label" for="leave-end-time">End time <span class="text-muted">(optional)</span></label><input id="leave-end-time" type="time" name="end_time" class="form-control"><div class="form-text">For a same-day request, end time must be later.</div></div>
+        <div class="col-md-6"><label class="form-label" for="leave-reason">Reason / details</label><textarea id="leave-reason" name="reason" class="form-control" rows="3" placeholder="Explain the reason for your request" required></textarea></div>
+        <div class="col-12"><button type="submit" class="btn btn-primary">Submit leave request</button></div>
     </form>
 </div>
 
 <div class="card sms-stat-card p-3">
-    <table class="table table-hover align-middle mb-0">
-        <thead>
-            <tr><th>Type</th><th>Dates</th><th>Status</th><th>Notes</th></tr>
-        </thead>
-        <tbody>
-        {% for lr in leave_requests %}
-            <tr>
-                <td>{{ lr.get_leave_type_display }}</td>
-                <td>{{ lr.start_date }} → {{ lr.end_date }}</td>
-                <td><span class="badge bg-secondary">{{ lr.get_status_display }}</span></td>
-                <td>{{ lr.decision_notes|default:"—" }}</td>
-            </tr>
-        {% empty %}
-            <tr><td colspan="4" class="text-muted">No leave requests submitted yet.</td></tr>
-        {% endfor %}
-        </tbody>
-    </table>
+    <h5 class="mb-3">Request history</h5>
+    <div class="table-responsive"><table class="table table-hover align-middle mb-0">
+        <thead><tr><th>Type</th><th>Dates and time</th><th>Duration</th><th>Reason</th><th>Status</th><th>Review notes</th></tr></thead>
+        <tbody>{% for lr in leave_requests %}<tr>
+            <td>{{ lr.get_leave_type_display }}</td>
+            <td>{{ lr.start_date|date:"d M Y" }} – {{ lr.end_date|date:"d M Y" }}{% if lr.start_time and lr.end_time %}<div class="small text-muted">{{ lr.start_time|time:"g:i A" }}–{{ lr.end_time|time:"g:i A" }}</div>{% else %}<div class="small text-muted">Full days</div>{% endif %}</td>
+            <td>{{ lr.duration_display }}</td><td>{{ lr.reason }}</td>
+            <td><span class="badge {% if lr.status == 'APPROVED' %}bg-success{% elif lr.status == 'REJECTED' %}bg-danger{% else %}bg-warning text-dark{% endif %}">{{ lr.get_status_display }}</span></td>
+            <td>{{ lr.decision_notes|default:"Awaiting review" }}{% if lr.reviewed_by %}<div class="small text-muted">Reviewed by {{ lr.reviewed_by.get_full_name|default:lr.reviewed_by.username }}</div>{% endif %}</td>
+        </tr>{% empty %}<tr><td colspan="6" class="text-muted">No leave requests submitted yet.</td></tr>{% endfor %}</tbody>
+    </table></div>
 </div>
 {% endblock %}

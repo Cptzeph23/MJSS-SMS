@@ -6,5 +6,6 @@
     <li class="nav-item"><a class="nav-link {% if active == 'classes' %}active{% endif %}" href="{% url 'dashboard:teacher_classes' %}"><i class="bi bi-people me-2"></i>My Classes</a></li>
     <li class="nav-item"><a class="nav-link {% if active == 'timetable' %}active{% endif %}" href="{% url 'dashboard:teacher_timetable' %}"><i class="bi bi-calendar3 me-2"></i>Timetable</a></li>
     <li class="nav-item"><a class="nav-link {% if active == 'assessments' %}active{% endif %}" href="{% url 'dashboard:teacher_assessments' %}"><i class="bi bi-clipboard-data me-2"></i>Assessments</a></li>
+    <li class="nav-item"><a class="nav-link {% if active == 'leave' %}active{% endif %}" href="{% url 'dashboard:my_leave_requests' %}"><i class="bi bi-envelope-paper me-2"></i>My Leave Requests</a></li>
     <li class="nav-item"><a class="nav-link {% if active == 'communication' %}active{% endif %}" href="{% url 'dashboard:teacher_communication' %}"><i class="bi bi-megaphone me-2"></i>Communication</a></li>
 {% endblock %}

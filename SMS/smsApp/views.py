@@ -1640,6 +1640,11 @@ class NotificationOpenView(LoginRequiredMixin, View):
     def get(self, request, notification_id):
         notification = get_object_or_404(Notification, pk=notification_id, recipient=request.user)
         mark_notification_read(notification=notification)
+        if notification.related_model == "LeaveRequest":
+            if request.user.role == User.Role.TEACHER:
+                return redirect("dashboard:my_leave_requests")
+            if request.user.role in {User.Role.MANAGER, User.Role.PRINCIPAL}:
+                return redirect("dashboard:staff_admin_leave_requests")
         if notification.related_model == "Quiz" and notification.related_object_id:
             if request.user.role == User.Role.TEACHER:
                 return redirect("dashboard:teacher_quiz_attempts", quiz_id=notification.related_object_id)
@@ -3620,7 +3625,7 @@ class StaffAdminLeaveRequestsView(StaffAdminRequiredMixin, TemplateView):
         school = self.get_school(self.request)
         requests_qs = LeaveRequest.objects.filter(
             staff__school=school
-        ).select_related("staff__user").order_by("-requested_at") if school else []
+        ).select_related("staff__user", "reviewed_by").order_by("-requested_at") if school else []
         if self.request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL} and school:
             requests_qs = requests_qs.filter(staff__user__role=User.Role.TEACHER)
         context.update({"school": school, "leave_requests": requests_qs})
@@ -3633,7 +3638,10 @@ class StaffAdminLeaveRequestsView(StaffAdminRequiredMixin, TemplateView):
         )
         if request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL} and leave_request.staff.user.role != User.Role.TEACHER:
             raise Http404("Leave request not found.")
-        approve = request.POST.get("action") == "approve"
+        action = request.POST.get("action")
+        if action not in {"approve", "reject"}:
+            return HttpResponseForbidden("Select approve or reject.")
+        approve = action == "approve"
         try:
             decide_leave_request(
                 leave_request=leave_request, approve=approve, decided_by=request.user,
@@ -3671,41 +3679,38 @@ class StaffAdminWorkloadView(StaffAdminRequiredMixin, TemplateView):
         return context
 
 
-class MyLeaveRequestsView(LoginRequiredMixin, TemplateView):
-    """Spec §6 leave workflow, step one: 'Staff submits leave request.'
-    Generic self-service view for any staff member (Teacher, Librarian,
-    Accountant, etc.) — not gated to a specific staff role, only to
-    having a linked Staff profile at all, since every staff type can
-    take leave. This is the missing entry point the workflow needs:
-    without it, LeaveRequest rows could only ever be created via Django
-    admin, never by the staff member themselves."""
+class MyLeaveRequestsView(TeacherRequiredMixin, TemplateView):
+    """Teacher self-service leave requests and request history."""
 
     template_name = "dashboard/staff_self_service/my_leave_requests.html"
-
-    def get_staff_or_404(self, request):
-        return get_object_or_404(Staff, user=request.user)
+    active_nav = "leave"
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        staff = self.get_staff_or_404(self.request)
+        staff = self.get_staff(self.request)
         context.update({
             "staff": staff,
-            "leave_requests": staff.leave_requests.order_by("-requested_at"),
+            "leave_requests": staff.leave_requests.select_related("reviewed_by").order_by("-requested_at"),
             "leave_types": LeaveRequest.LeaveType.choices,
+            "active": self.active_nav,
         })
         return context
 
     def post(self, request):
-        staff = self.get_staff_or_404(request)
+        staff = self.get_staff(request)
         try:
             submit_leave_request(
                 staff=staff, leave_type=request.POST.get("leave_type"),
                 start_date=request.POST.get("start_date"),
                 end_date=request.POST.get("end_date"),
+                start_time=request.POST.get("start_time"),
+                end_time=request.POST.get("end_time"),
                 reason=request.POST.get("reason", ""), request=request,
             )
         except ValueError as exc:
-            return HttpResponseForbidden(str(exc))
+            messages.error(request, str(exc))
+            return redirect("dashboard:my_leave_requests")
+        messages.success(request, "Your leave request was sent to the school manager for review.")
         return redirect("dashboard:my_leave_requests")
 
 

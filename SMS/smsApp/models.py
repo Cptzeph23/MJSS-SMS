@@ -1,4 +1,5 @@
 
+import datetime
 from decimal import Decimal
 import uuid
 
@@ -2907,6 +2908,8 @@ class LeaveRequest(models.Model):
     leave_type = models.CharField(max_length=15, choices=LeaveType.choices)
     start_date = models.DateField()
     end_date = models.DateField()
+    start_time = models.TimeField(blank=True, null=True)
+    end_time = models.TimeField(blank=True, null=True)
     reason = models.TextField(blank=True)
     status = models.CharField(
         max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True
@@ -2931,3 +2934,15 @@ class LeaveRequest(models.Model):
 
     def __str__(self) -> str:
         return f"{self.staff} - {self.get_leave_type_display()} ({self.status})"
+
+    @property
+    def duration_display(self):
+        if self.start_date == self.end_date and self.start_time and self.end_time:
+            minutes = int((
+                datetime.datetime.combine(self.start_date, self.end_time)
+                - datetime.datetime.combine(self.start_date, self.start_time)
+            ).total_seconds() // 60)
+            hours, remainder = divmod(minutes, 60)
+            return f"{hours}h {remainder}m" if remainder else f"{hours}h"
+        days = (self.end_date - self.start_date).days + 1
+        return f"{days} day" if days == 1 else f"{days} days"
