@@ -23,12 +23,12 @@
                     <th class="text-start text-nowrap {% if row.is_activity %}table-warning{% endif %}">
                         {{ row.name }}<div class="small fw-normal text-muted">{{ row.start_time|time:"g:i A" }}–{{ row.end_time|time:"g:i A" }}</div>
                     </th>
-                    {% for cell in row.cells %}
+                    {% if row.merged_break_label %}<td colspan="{{ row.cells|length }}" class="table-warning py-3"><strong class="fs-5 d-block text-center">{{ row.merged_break_label }}</strong></td>{% else %}{% for cell in row.cells %}
                         <td class="{% if row.is_activity or cell.activities %}table-warning{% endif %}" style="min-width:105px;min-height:54px">
                             {% if cell.slot %}<div class="fw-semibold">{{ cell.slot.class_group.display_name }}</div><div class="small">{{ cell.slot.class_subject.subject.name }}</div>{% endif %}
                             {% for activity in cell.activities %}<span class="badge text-bg-warning">{{ activity }}</span>{% endfor %}
                         </td>
-                    {% endfor %}
+                    {% endfor %}{% endif %}
                 </tr>
             {% empty %}
                 <tr><td colspan="7" class="text-muted py-4">No school periods are configured yet.</td></tr>

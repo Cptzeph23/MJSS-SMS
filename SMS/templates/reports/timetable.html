@@ -23,6 +23,7 @@
         .time { color: #555; font-size: 8px; margin-top: 3px; }
         .activity { background: #fff3cd; font-weight: bold; text-align: center; }
         td.activity-cell, th.activity-cell { background: #fff3cd !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .merged-break { background: #fff3cd !important; text-align: center; font-weight: bold; font-size: 14px; padding: 10px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         .lesson { font-weight: bold; }
         .muted { color: #777; }
         .footer { position: fixed; bottom: -5mm; left: 0; right: 0; border-top: 1px solid #bbb; padding-top: 4px; color: #666; text-align: center; font-size: 8px; }
@@ -48,7 +49,7 @@
             <thead><tr><th class="period">Period / time</th>{% for day_code, day_name in day_choices %}<th>{{ day_name }}</th>{% endfor %}</tr></thead>
             <tbody>{% for row in preview_rows %}<tr>
                 <th class="period {% if row.period.is_break %}activity-cell{% endif %}">{{ row.period_display_name }}<div class="time">{{ row.period.start_time|time:"g:i A" }}–{{ row.period.end_time|time:"g:i A" }}</div></th>
-                {% for cell in row.cells %}<td class="{% if row.period.is_break or cell.activity %}activity-cell{% endif %}">{% if cell.slots %}{% for slot in cell.slots %}<div class="lesson">{{ slot.class_group.display_name }}</div><div>{{ slot.class_subject.subject.name }}</div><div class="muted">{% if slot.teacher_id %}{{ slot.teacher.user.get_full_name|default:slot.teacher.user.username }}{% else %}Teacher to be assigned{% endif %}</div>{% endfor %}{% elif cell.activity %}<div class="activity">{{ cell.activity }}</div>{% elif cell.in_scope %}<span class="muted">Open</span>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
+                {% if row.merged_break_label %}<td colspan="{{ row.cells|length }}" class="merged-break">{{ row.merged_break_label }}</td>{% else %}{% for cell in row.cells %}<td class="{% if row.period.is_break or cell.activity %}activity-cell{% endif %}">{% if cell.slots %}{% for slot in cell.slots %}<div class="lesson">{{ slot.class_group.display_name }}</div><div>{{ slot.class_subject.subject.name }}</div><div class="muted">{% if slot.teacher_id %}{{ slot.teacher.user.get_full_name|default:slot.teacher.user.username }}{% else %}Teacher to be assigned{% endif %}</div>{% endfor %}{% elif cell.activity %}<div class="activity">{{ cell.activity }}</div>{% elif cell.in_scope %}<span class="muted">Open</span>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}{% endif %}
             </tr>{% endfor %}</tbody>
         </table>
         {% else %}<p class="subtitle">No periods have been generated for this curriculum yet.</p>{% endif %}
@@ -59,7 +60,7 @@
             <thead><tr><th class="period">Period / time</th>{% for day_code, day_name in days %}<th>{{ day_name }}</th>{% endfor %}</tr></thead>
             <tbody>{% for row in schedule_rows %}<tr>
                 <th class="period {% if row.is_activity %}activity-cell{% endif %}">{{ row.name }}<div class="time">{{ row.start_time|time:"g:i A" }}–{{ row.end_time|time:"g:i A" }}</div></th>
-                {% for cell in row.cells %}<td class="{% if row.is_activity or cell.activities %}activity-cell{% endif %}">{% if cell.slot %}<div class="lesson">{{ cell.slot.class_group.display_name }}</div><div>{{ cell.slot.class_subject.subject.name }}</div>{% for activity in cell.activities %}<div class="activity">{{ activity }}</div>{% endfor %}{% else %}{% for activity in cell.activities %}<div class="activity">{{ activity }}</div>{% endfor %}{% endif %}</td>{% endfor %}
+                {% if row.merged_break_label %}<td colspan="{{ row.cells|length }}" class="merged-break">{{ row.merged_break_label }}</td>{% else %}{% for cell in row.cells %}<td class="{% if row.is_activity or cell.activities %}activity-cell{% endif %}">{% if cell.slot %}<div class="lesson">{{ cell.slot.class_group.display_name }}</div><div>{{ cell.slot.class_subject.subject.name }}</div>{% for activity in cell.activities %}<div class="activity">{{ activity }}</div>{% endfor %}{% else %}{% for activity in cell.activities %}<div class="activity">{{ activity }}</div>{% endfor %}{% endif %}</td>{% endfor %}{% endif %}
             </tr>{% endfor %}</tbody>
         </table>
         {% else %}<p class="subtitle">No school periods are configured yet.</p>{% endif %}

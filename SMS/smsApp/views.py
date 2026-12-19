@@ -1999,6 +1999,24 @@ def _timetable_period_display_name(name):
     return re.sub(r"\s+\((?:MON|TUE|WED|THU|FRI)(?:/(?:MON|TUE|WED|THU|FRI))*\)$", "", name)
 
 
+def _merged_weekly_break_label(cells):
+    """Return one label only when a break/lunch fills every weekday cell."""
+    if not cells:
+        return ""
+    labels = []
+    for cell in cells:
+        if cell.get("slot") or cell.get("slots"):
+            return ""
+        activities = cell.get("activities")
+        label = cell.get("activity") or (activities[0] if activities and len(activities) == 1 else "")
+        if not label:
+            return ""
+        labels.append(label)
+    if len(set(labels)) == 1 and labels[0].casefold().startswith(("break", "lunch")):
+        return labels[0]
+    return ""
+
+
 class TeacherTimetableView(TeacherRequiredMixin, TemplateView):
     """Spec §9 'My timetable'."""
 
@@ -2055,6 +2073,7 @@ class TeacherTimetableView(TeacherRequiredMixin, TemplateView):
                 "start_time": start_time,
                 "end_time": end_time,
                 "is_activity": all(period.is_break for period in interval_periods),
+                "merged_break_label": _merged_weekly_break_label(cells),
                 "cells": cells,
             })
         context.update({
@@ -4421,18 +4440,22 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
         for slot in curriculum_slots:
             slots_by_period_day.setdefault((slot.period_id, slot.day_of_week), []).append(slot)
         days = list(TimetableSlot.DayOfWeek.choices)
-        preview_rows = [{
-            "period": period,
-            "period_display_name": _timetable_period_display_name(period.name),
-            "cells": [{
+        preview_rows = []
+        for period in periods:
+            cells = [{
                 "day": day_code,
                 "slots": slots_by_period_day.get((period.pk, day_code), []),
                 "activity": _timetable_period_display_name(period.name) if period.is_break and (
                     not period.days_of_week or day_code in period.days_of_week
                 ) else "",
                 "in_scope": not period.days_of_week or day_code in period.days_of_week,
-            } for day_code, _ in days],
-        } for period in periods]
+            } for day_code, _ in days]
+            preview_rows.append({
+                "period": period,
+                "period_display_name": _timetable_period_display_name(period.name),
+                "merged_break_label": _merged_weekly_break_label(cells),
+                "cells": cells,
+            })
         rooms = Room.objects.filter(school=school, is_active=True) if school else Room.objects.none()
         return {
             "school": school, "periods": periods, "assignments": assignments,

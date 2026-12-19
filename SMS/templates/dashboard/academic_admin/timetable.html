@@ -57,12 +57,12 @@
         <thead class="table-light"><tr><th class="text-start">Period / time</th>{% for day_code, day_name in day_choices %}<th>{{ day_name }}</th>{% endfor %}</tr></thead>
         <tbody>{% for row in preview_rows %}<tr>
             <th class="text-start text-nowrap {% if row.period.is_break %}table-warning{% endif %}">{{ row.period_display_name }}<div class="small fw-normal text-muted">{{ row.period.start_time|time:"g:i A" }}–{{ row.period.end_time|time:"g:i A" }}</div></th>
-            {% for cell in row.cells %}<td class="{% if row.period.is_break or cell.activity %}table-warning{% endif %}" style="min-width:125px;min-height:58px">
+            {% if row.merged_break_label %}<td colspan="{{ row.cells|length }}" class="table-warning py-3"><strong class="fs-5 d-block text-center">{{ row.merged_break_label }}</strong></td>{% else %}{% for cell in row.cells %}<td class="{% if row.period.is_break or cell.activity %}table-warning{% endif %}" style="min-width:125px;min-height:58px">
                 {% if cell.slots %}{% for slot in cell.slots %}<div class="fw-semibold">{{ slot.class_group.display_name }}</div><div class="small">{{ slot.class_subject.subject.name }}</div><div class="small text-muted">{% if slot.teacher_id %}{{ slot.teacher.user.get_full_name|default:slot.teacher.user.username }}{% else %}Teacher to be assigned{% endif %}</div>{% endfor %}
                 {% elif cell.activity %}<span class="badge text-bg-warning">{{ cell.activity }}</span>
                 {% elif cell.in_scope %}<span class="small text-muted">Open</span>
                 {% else %}<span class="small text-muted">—</span>{% endif %}
-            </td>{% endfor %}
+            </td>{% endfor %}{% endif %}
         </tr>{% endfor %}</tbody>
     </table></div>
     {% else %}<p class="text-muted mb-0">Populate this curriculum’s subjects and periods to preview its weekly timetable.</p>{% endif %}
