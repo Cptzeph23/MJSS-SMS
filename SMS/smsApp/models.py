@@ -644,6 +644,7 @@ class Staff(models.Model):
         validators=[validate_file_size(5), validate_image_content],
     )
     national_id = models.CharField(max_length=50, blank=True)
+    kra_pin = models.CharField(max_length=50, blank=True, verbose_name="KRA PIN")
     emergency_contact_name = models.CharField(max_length=150, blank=True)
     emergency_contact_phone = models.CharField(max_length=20, blank=True)
     is_active = models.BooleanField(default=True, db_index=True)

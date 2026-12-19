@@ -9,35 +9,56 @@
 {% endblock %}
 
 {% block content %}
-<h3 class="mb-1">{{ staff.user.get_full_name|default:staff.user.username }}</h3>
+<div class="d-flex align-items-center gap-3 mb-2">{% if staff.photo %}<img src="{{ staff.photo.url }}" alt="{{ staff.user.get_full_name }} passport photo" class="rounded" style="width:96px;height:112px;object-fit:cover">{% else %}<div class="rounded bg-body-secondary d-flex align-items-center justify-content-center" style="width:96px;height:112px"><i class="bi bi-person-badge fs-1 text-muted"></i></div>{% endif %}<div><h3 class="mb-1">{{ staff.user.get_full_name|default:staff.user.username }}</h3>
 <p class="text-muted mb-4">
     {{ staff.staff_id }} &middot; {{ staff.department|default:"No department" }}
     &middot; <span class="badge {% if staff.is_active %}bg-success{% else %}bg-secondary{% endif %}">{{ staff.get_employment_status_display }}</span>
-</p>
+</p></div></div>
 
 <div class="row g-4">
     <div class="col-md-6">
         <div class="card sms-stat-card p-3">
             <div class="text-muted small mb-2">Edit Profile</div>
-            <form method="post">
+            <form method="post" enctype="multipart/form-data" class="row g-2">
                 {% csrf_token %}
-                <div class="mb-2">
+                <div class="col-md-6">
+                    <label class="form-label small">First name</label>
+                    <input type="text" name="first_name" class="form-control" value="{{ staff.user.first_name }}" required>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small">Last name</label>
+                    <input type="text" name="last_name" class="form-control" value="{{ staff.user.last_name }}" required>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small">Email</label>
+                    <input type="email" name="email" class="form-control" value="{{ staff.user.email }}">
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small">Phone</label>
+                    <input type="text" name="phone_number" class="form-control" value="{{ staff.user.phone_number }}">
+                </div>
+                <div class="col-md-6">
                     <label class="form-label small">Job Title</label>
                     <input type="text" name="job_title" class="form-control" value="{{ staff.job_title }}">
                 </div>
-                {% if request.user.role == "MANAGER" %}<div class="mb-2">
+                <div class="col-md-6"><label class="form-label small">Department</label><select name="department_id" class="form-select"><option value="">No department</option>{% for department in departments %}<option value="{{ department.pk }}" {% if staff.department_id == department.pk %}selected{% endif %}>{{ department.name }}</option>{% endfor %}</select></div>
+                <div class="col-md-6"><label class="form-label small">Date hired</label><div class="form-text mt-0 mb-1">The teacher’s first day of employment at this school.</div><input type="date" name="date_hired" class="form-control" value="{{ staff.date_hired|date:'Y-m-d' }}"></div>
+                <div class="col-md-6"><label class="form-label small">Passport photo</label><input type="file" name="photo" class="form-control" accept="image/jpeg,image/png,image/webp,image/gif"></div>
+                <div class="col-md-6"><label class="form-label small">National ID</label><input type="text" name="national_id" class="form-control" value="{{ staff.national_id }}"></div>
+                <div class="col-md-6"><label class="form-label small">KRA PIN</label><input type="text" name="kra_pin" class="form-control" value="{{ staff.kra_pin }}"></div>
+                {% if can_view_salary %}<div class="col-md-6">
                     <label class="form-label small">Salary (Kenyan shillings)</label>
                     <div class="input-group"><span class="input-group-text">Ksh.</span><input type="number" step="0.01" min="0" name="salary" class="form-control" value="{{ staff.salary }}"></div>
                 </div>{% endif %}
-                <div class="mb-2">
+                <div class="col-md-6">
                     <label class="form-label small">Emergency Contact Name</label>
                     <input type="text" name="emergency_contact_name" class="form-control" value="{{ staff.emergency_contact_name }}">
                 </div>
-                <div class="mb-2">
+                <div class="col-md-6">
                     <label class="form-label small">Emergency Contact Phone</label>
                     <input type="text" name="emergency_contact_phone" class="form-control" value="{{ staff.emergency_contact_phone }}">
                 </div>
-                <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
+                <div class="col-12"><button type="submit" class="btn btn-primary btn-sm">Save Changes</button></div>
             </form>
         </div>
 

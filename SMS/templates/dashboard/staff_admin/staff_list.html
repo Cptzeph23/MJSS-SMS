@@ -1,66 +1,69 @@
-<!-- Absolute path: SMS/templates/dashboard/staff_admin/staff_list.html -->
 {% extends "dashboard/staff_admin/_staff_admin_base.html" %}
-{% block title %}Staff — SMS{% endblock %}
-
+{% block title %}{% if teacher_mode %}Teachers{% else %}Staff{% endif %} — SMS{% endblock %}
 {% block breadcrumbs %}
     <li class="breadcrumb-item"><a href="{% url 'dashboard:home' %}">Dashboard</a></li>
-    <li class="breadcrumb-item active">Staff</li>
+    <li class="breadcrumb-item active">{% if teacher_mode %}Teachers{% else %}Staff{% endif %}</li>
 {% endblock %}
-
 {% block content %}
-<h3 class="mb-4">{% if teacher_mode %}Teachers{% else %}Staff{% endif %}</h3>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div><h3 class="mb-1">{% if teacher_mode %}Teachers{% else %}Staff{% endif %}</h3><p class="text-muted mb-0">Browse, filter, and manage staff records by department.</p></div>
+    <div class="d-flex align-items-center gap-2">{% if request.user.role == "SUPER_ADMIN" or request.user.is_superuser %}<a class="btn btn-sm btn-outline-primary" href="?teachers=1">Teachers only</a>{% endif %}{% if teacher_mode %}<span class="badge text-bg-secondary">{{ page_obj.paginator.count }} teachers</span>{% endif %}</div>
+</div>
 
 <div class="card sms-stat-card p-3 mb-4">
-    <div class="text-muted small mb-2">{% if teacher_mode %}Enroll Teacher{% else %}Enroll Teacher / Staff{% endif %}</div>
-    <form method="post" action="{% url 'dashboard:staff_admin_staff_create' %}" class="row g-2">
+    <h5 class="mb-3">Enroll teacher</h5>
+    <form method="post" action="{% url 'dashboard:staff_admin_staff_create' %}" enctype="multipart/form-data" class="row g-3 align-items-end">
         {% csrf_token %}
-        <div class="col-md-2"><input type="text" name="username" class="form-control" placeholder="System username" required></div>
-        <div class="col-md-2"><input type="text" name="first_name" class="form-control" placeholder="First name"></div>
-        <div class="col-md-2"><input type="text" name="last_name" class="form-control" placeholder="Last name"></div>
-        <div class="col-md-2"><input type="email" name="email" class="form-control" placeholder="Email"></div>
-        <div class="col-md-2"><input type="text" name="staff_id" class="form-control" placeholder="Staff ID" required></div>
-        <div class="col-md-2"><input type="text" name="job_title" class="form-control" placeholder="Job title"></div>
-        {% if request.user.role == "MANAGER" %}<div class="col-md-2"><div class="input-group"><span class="input-group-text">Ksh.</span><input type="number" step="0.01" min="0" name="salary" class="form-control" placeholder="Salary"></div></div>{% endif %}
-        {% if request.user.is_superuser %}<div class="col-md-3"><select name="school_id" class="form-select" required><option value="">School</option>{% for school in schools %}<option value="{{ school.pk }}">{{ school.name }}</option>{% endfor %}</select></div>{% endif %}
-        <div class="col-md-3">
-            <select name="department_id" class="form-select">
-                <option value="">Department</option>
-                {% for d in departments %}<option value="{{ d.pk }}">{{ d.name }}</option>{% endfor %}
-            </select>
-        </div>
-        <div class="col-md-3"><input type="date" name="date_hired" class="form-control"></div>
-        <div class="col-md-3"><div class="input-group"><input type="password" name="password" class="form-control" placeholder="Temporary password (optional)"><button class="btn btn-outline-secondary" type="button" data-toggle-password aria-label="Show password"><i class="bi bi-eye"></i></button></div></div>
-        <div class="col-md-3"><button type="submit" class="btn btn-primary w-100">{% if teacher_mode %}Add Teacher{% else %}Create Staff{% endif %}</button></div>
+        <div class="col-md-3"><label class="form-label" for="teacher-first-name">First name *</label><input id="teacher-first-name" type="text" name="first_name" class="form-control" required></div>
+        <div class="col-md-3"><label class="form-label" for="teacher-last-name">Last name *</label><input id="teacher-last-name" type="text" name="last_name" class="form-control" required></div>
+        <div class="col-md-3"><label class="form-label" for="teacher-staff-id">Staff ID *</label><input id="teacher-staff-id" type="text" name="staff_id" class="form-control" required></div>
+        <div class="col-md-3"><label class="form-label" for="teacher-job-title">Job title *</label><input id="teacher-job-title" type="text" name="job_title" class="form-control" placeholder="e.g. Mathematics Teacher" required></div>
+        <div class="col-md-3"><label class="form-label" for="teacher-username">Username (optional)</label><input id="teacher-username" type="text" name="username" class="form-control" placeholder="Defaults to Staff ID"></div>
+        <div class="col-md-3"><label class="form-label" for="teacher-email">Email</label><input id="teacher-email" type="email" name="email" class="form-control"></div>
+        <div class="col-md-3"><label class="form-label" for="teacher-phone">Phone</label><input id="teacher-phone" type="text" name="phone_number" class="form-control"></div>
+        <div class="col-md-3"><label class="form-label" for="teacher-department">Department</label><select id="teacher-department" name="department_id" class="form-select"><option value="">Select department</option>{% for d in departments %}<option value="{{ d.pk }}">{{ d.name }}</option>{% endfor %}</select></div>
+        <div class="col-md-3"><label class="form-label" for="teacher-hire-date">Date hired</label><div class="form-text mt-0 mb-1">Enter the teacher’s first day of employment at this school. If blank, today’s date is used.</div><input id="teacher-hire-date" type="date" name="date_hired" class="form-control"></div>
+        <div class="col-md-3"><label class="form-label" for="teacher-photo">Passport photo</label><input id="teacher-photo" type="file" name="photo" class="form-control" accept="image/jpeg,image/png,image/webp,image/gif"></div>
+        <div class="col-md-3"><label class="form-label" for="teacher-national-id">National ID</label><input id="teacher-national-id" type="text" name="national_id" class="form-control"></div>
+        <div class="col-md-3"><label class="form-label" for="teacher-kra-pin">KRA PIN</label><input id="teacher-kra-pin" type="text" name="kra_pin" class="form-control"></div>
+        {% if can_view_salary %}<div class="col-md-3"><label class="form-label" for="teacher-salary">Monthly salary</label><div class="input-group"><span class="input-group-text">Ksh.</span><input id="teacher-salary" type="number" step="0.01" min="0" name="salary" class="form-control"></div></div>{% endif %}
+        <div class="col-md-3"><label class="form-label" for="teacher-password">Temporary password (optional)</label><div class="input-group"><input id="teacher-password" type="password" name="password" class="form-control"><button class="btn btn-outline-secondary" type="button" data-toggle-password aria-label="Show password"><i class="bi bi-eye"></i></button></div></div>
+        {% if is_super_admin %}<div class="col-md-3"><label class="form-label">School *</label><select name="school_id" class="form-select" required><option value="">Select school</option>{% for school in schools %}<option value="{{ school.pk }}">{{ school.name }}</option>{% endfor %}</select></div>{% endif %}
+        <div class="col-12"><button type="submit" class="btn btn-primary">Create teacher account</button></div>
     </form>
 </div>
 
-<form method="get" class="mb-3">
-    <input type="text" name="q" class="form-control" style="max-width: 300px;" placeholder="Search staff ID or name" value="{{ search }}">
+<div class="card sms-stat-card p-3 mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2"><div><h5 class="mb-1">Import existing teachers</h5><p class="text-muted small mb-2">Required columns: <code>name</code>, <code>staff_id</code>, and <code>job_title</code>. Optional columns include department, email, phone, date hired, National ID, KRA PIN, and salary. Date format: YYYY-MM-DD. A matching Staff ID updates that teacher; a new row creates a teacher account.</p></div><a class="btn btn-sm btn-outline-secondary" href="{% url 'dashboard:staff_admin_teacher_import_template' %}">Download CSV template</a></div>
+    <form method="post" action="{% url 'dashboard:staff_admin_teacher_import' %}" enctype="multipart/form-data" class="row g-2 align-items-end">
+        {% csrf_token %}{% if is_super_admin %}<div class="col-md-4"><label class="form-label" for="teacher-import-school">School</label><select id="teacher-import-school" name="school_id" class="form-select" required><option value="">Select school</option>{% for school in schools %}<option value="{{ school.pk }}">{{ school.name }}</option>{% endfor %}</select></div><div class="col-md-5">{% else %}<div class="col-md-8">{% endif %}<label for="teacher-import-file" class="form-label">Teacher data (.csv, .xlsx, or text-based .pdf)</label><input id="teacher-import-file" type="file" name="teacher_file" class="form-control" accept=".csv,.xlsx,.pdf" required></div><div class="col-md-3"><button class="btn btn-outline-primary w-100">Import teachers</button></div>
+    </form>
+</div>
+
+<form method="get" class="card sms-stat-card p-3 mb-4">
+    {% if teacher_mode %}<input type="hidden" name="teachers" value="1">{% endif %}
+    <div class="row g-3 align-items-end">
+        <div class="col-md-4"><label class="form-label" for="staff-search">Search</label><input id="staff-search" type="search" name="q" class="form-control" placeholder="Name, Staff ID, or job title" value="{{ search }}"></div>
+        <div class="col-md-3"><label class="form-label" for="staff-department">Department</label><select id="staff-department" name="department" class="form-select"><option value="">All departments</option>{% for d in departments %}<option value="{{ d.pk }}" {% if selected_department == d.pk|stringformat:'s' %}selected{% endif %}>{{ d.name }}</option>{% endfor %}</select></div>
+        <div class="col-md-2"><label class="form-label" for="staff-status">Employment status</label><select id="staff-status" name="status" class="form-select"><option value="">All statuses</option>{% for value,label in employment_statuses %}<option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+        <div class="col-md-3"><label class="form-label" for="staff-sort">Sort by</label><select id="staff-sort" name="sort" class="form-select"><option value="name" {% if sort_by == 'name' %}selected{% endif %}>Name</option><option value="staff_id" {% if sort_by == 'staff_id' %}selected{% endif %}>Staff ID</option><option value="job_title" {% if sort_by == 'job_title' %}selected{% endif %}>Job title</option><option value="department" {% if sort_by == 'department' %}selected{% endif %}>Department</option><option value="date_hired" {% if sort_by == 'date_hired' %}selected{% endif %}>Date hired</option>{% if can_view_salary %}<option value="salary" {% if sort_by == 'salary' %}selected{% endif %}>Salary</option>{% endif %}</select></div>
+        <div class="col-md-2"><label class="form-label" for="staff-direction">Order</label><select id="staff-direction" name="direction" class="form-select"><option value="asc" {% if direction == 'asc' %}selected{% endif %}>Ascending</option><option value="desc" {% if direction == 'desc' %}selected{% endif %}>Descending</option></select></div>
+        <div class="col-md-2"><label class="form-label" for="staff-page-size">Rows per page</label><select id="staff-page-size" name="page_size" class="form-select"><option value="25" {% if page_size == 25 %}selected{% endif %}>25</option><option value="50" {% if page_size == 50 %}selected{% endif %}>50</option><option value="200" {% if page_size == 200 %}selected{% endif %}>200</option></select></div>
+        <div class="col-md-2"><button class="btn btn-outline-primary w-100">Apply filters</button></div>
+    </div>
 </form>
 
-<div class="card sms-stat-card p-3">
-    <table class="table table-hover align-middle mb-0">
-        <thead>
-            <tr><th>School</th><th>Staff ID</th><th>Name</th><th>Department</th><th>Job Title</th>{% if request.user.role == "MANAGER" %}<th>Salary</th>{% endif %}<th>Status</th><th></th></tr>
-        </thead>
-        <tbody>
-        {% for s in staff_list %}
-            <tr>
-                <td>{{ s.school.name }}</td>
-                <td>{{ s.staff_id }}</td>
-                <td>{{ s.user.get_full_name|default:s.user.username }}</td>
-                <td>{{ s.department|default:"—" }}</td>
-                <td>{{ s.job_title }}</td>
-                {% if request.user.role == "MANAGER" %}<td>{{  s.salary|default:"0.00" |ksh }}</td>{% endif %}
-                <td><span class="badge {% if s.is_active %}bg-success{% else %}bg-secondary{% endif %}">{{ s.get_employment_status_display }}</span></td>
-                <td class="text-end">
-                    <a class="btn btn-sm btn-outline-secondary" href="{% url 'dashboard:staff_admin_staff_detail' s.pk %}">View</a>
-                </td>
-            </tr>
-        {% empty %}
-            <tr><td colspan="{% if request.user.role == 'MANAGER' %}8{% else %}7{% endif %}" class="text-muted">No staff found.</td></tr>
-        {% endfor %}
-        </tbody>
-    </table>
-</div>
+{% for group in staff_groups %}
+<section class="card sms-stat-card p-3 mb-3">
+    <div class="d-flex justify-content-between align-items-center mb-3"><h5 class="mb-0">{{ group.department }}</h5><span class="badge text-bg-secondary">{{ group.staff|length }}</span></div>
+    <div class="table-responsive"><table class="table table-hover align-middle mb-0">
+        <thead><tr><th>Photo</th><th>Staff ID</th><th>Name</th><th>Department</th><th>Job title</th><th>Date hired</th>{% if can_view_salary %}<th>Salary</th>{% endif %}<th>Status</th><th></th></tr></thead>
+        <tbody>{% for s in group.staff %}<tr>
+            <td>{% if s.photo %}<img src="{{ s.photo.url }}" alt="{{ s.user.get_full_name }} passport photo" loading="lazy" class="rounded-circle" style="width:44px;height:44px;object-fit:cover">{% else %}<span class="rounded-circle bg-body-secondary d-inline-flex align-items-center justify-content-center" style="width:44px;height:44px"><i class="bi bi-person-badge"></i></span>{% endif %}</td>
+            <td>{{ s.staff_id }}</td><td>{{ s.user.get_full_name|default:s.user.username }}</td><td>{{ s.department|default:"—" }}</td><td>{{ s.job_title }}</td><td>{{ s.date_hired|date:"d M Y" }}</td>{% if can_view_salary %}<td>{{ s.salary|ksh }}</td>{% endif %}<td><span class="badge {% if s.employment_status == 'ACTIVE' %}bg-success{% else %}bg-secondary{% endif %}">{{ s.get_employment_status_display }}</span></td><td class="text-end"><a class="btn btn-sm btn-outline-secondary" href="{% url 'dashboard:staff_admin_staff_detail' s.pk %}">View / edit</a></td>
+        </tr>{% endfor %}</tbody>
+    </table></div>
+</section>
+{% empty %}<div class="card sms-stat-card p-3 text-muted">No staff found for the selected filters.</div>{% endfor %}
+{% include "includes/_pagination.html" %}
 {% endblock %}

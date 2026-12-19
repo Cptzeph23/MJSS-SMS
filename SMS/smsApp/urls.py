@@ -129,6 +129,8 @@ urlpatterns = [
     path("staff-admin/", views.StaffAdminDashboardView.as_view(), name="staff_admin_dashboard"),
     path("staff-admin/staff/", views.StaffAdminStaffListView.as_view(), name="staff_admin_staff_list"),
     path("staff-admin/staff/create/", views.StaffAdminStaffCreateView.as_view(), name="staff_admin_staff_create"),
+    path("staff-admin/teachers/import/", views.StaffAdminTeacherImportView.as_view(), name="staff_admin_teacher_import"),
+    path("staff-admin/teachers/import-template/", views.StaffAdminTeacherImportTemplateView.as_view(), name="staff_admin_teacher_import_template"),
     path(
         "staff-admin/staff/<int:staff_id>/",
         views.StaffAdminStaffDetailView.as_view(), name="staff_admin_staff_detail",

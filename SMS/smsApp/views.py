@@ -17,6 +17,7 @@ from django.db.models import Count, F, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
+from django.utils.text import slugify
 from django.views import View
 from django.views.generic import RedirectView, TemplateView
 from botocore.exceptions import ClientError
@@ -3140,7 +3141,7 @@ class FinanceAdminRefundsView(FinanceRequiredMixin, TemplateView):
 # =============================================================================
 
 class StaffAdminRequiredMixin(RoleRequiredMixin):
-    allowed_roles = [User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL]
+    allowed_roles = [User.Role.SUPER_ADMIN, User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL]
     active_nav = None
 
     def get_context_data(self, **kwargs):
@@ -3149,8 +3150,12 @@ class StaffAdminRequiredMixin(RoleRequiredMixin):
         return context
 
     def get_school(self, request):
-        if request.user.is_superuser:
-            return School.objects.first()
+        if request.user.is_superuser or request.user.role == User.Role.SUPER_ADMIN:
+            selected_id = request.session.get("selected_school_id") or request.POST.get("school_id") or request.GET.get("school_id")
+            if selected_id:
+                return School.objects.filter(pk=selected_id, is_active=True).first()
+            schools = School.objects.filter(is_active=True)
+            return schools.first() if schools.count() == 1 else None
         if getattr(request, "school", None) is not None:
             return request.school
         try:
@@ -3204,28 +3209,70 @@ class StaffAdminStaffListView(StaffAdminRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         school = self.get_school(self.request)
-        staff_qs = (Staff.objects.all() if self.request.user.is_superuser else Staff.objects.filter(school=school)).select_related(
+        is_super_admin = self.request.user.is_superuser or self.request.user.role == User.Role.SUPER_ADMIN
+        staff_qs = (Staff.objects.all() if is_super_admin and not school else Staff.objects.filter(school=school)).select_related(
             "user", "department", "school"
-        ).order_by("-created_at") if (school or self.request.user.is_superuser) else Staff.objects.none()
+        ) if (school or is_super_admin) else Staff.objects.none()
 
         teacher_mode = self.request.GET.get("teachers") == "1" or self.request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}
         if teacher_mode:
             staff_qs = staff_qs.filter(user__role=User.Role.TEACHER)
         search = self.request.GET.get("q", "").strip()
         if search:
-            from django.db.models import Count, Q
             staff_qs = staff_qs.filter(
                 Q(staff_id__icontains=search) | Q(user__first_name__icontains=search)
-                | Q(user__last_name__icontains=search)
+                | Q(user__last_name__icontains=search) | Q(job_title__icontains=search)
             )
 
+        department_id = self.request.GET.get("department", "").strip()
+        if department_id.isdigit():
+            staff_qs = staff_qs.filter(department_id=department_id)
+        else:
+            department_id = ""
+        status_filter = self.request.GET.get("status", "").strip()
+        if status_filter in Staff.EmploymentStatus.values:
+            staff_qs = staff_qs.filter(employment_status=status_filter)
+        else:
+            status_filter = ""
+
+        sort_by = self.request.GET.get("sort", "name")
+        sort_options = {
+            "name": "user__last_name", "staff_id": "staff_id", "job_title": "job_title",
+            "department": "department__name", "date_hired": "date_hired",
+        }
+        if sort_by == "salary" and (
+            self.request.user.is_superuser
+            or self.request.user.role in {User.Role.SUPER_ADMIN, User.Role.MANAGER}
+        ):
+            sort_field = "salary"
+        else:
+            if sort_by not in sort_options:
+                sort_by = "name"
+            sort_field = sort_options[sort_by]
+        direction = "-" if self.request.GET.get("direction") == "desc" else ""
+        staff_qs = staff_qs.order_by(f"{direction}{sort_field}", "user__first_name", "staff_id")
+
         from django.core.paginator import Paginator
-        paginator = Paginator(staff_qs, 25)
+        page_size_raw = self.request.GET.get("page_size", "25")
+        page_size = int(page_size_raw) if page_size_raw in {"25", "50", "200"} else 25
+        paginator = Paginator(staff_qs, page_size)
         page_obj = paginator.get_page(self.request.GET.get("page"))
+        grouped = {}
+        for staff in page_obj.object_list:
+            label = staff.department.name if staff.department_id else "No department"
+            grouped.setdefault(label, []).append(staff)
+        staff_groups = [{"department": label, "staff": rows} for label, rows in grouped.items()]
+        can_view_salary = is_super_admin or self.request.user.role == User.Role.MANAGER
         context.update({
-            "school": school, "staff_list": page_obj, "page_obj": page_obj, "search": search,
-            "departments": Department.objects.filter(is_active=True) if self.request.user.is_superuser else (Department.objects.filter(school=school, is_active=True) if school else []),
-            "schools": School.objects.filter(is_active=True) if self.request.user.is_superuser else [],
+            "school": school, "staff_list": page_obj, "staff_groups": staff_groups,
+            "page_obj": page_obj, "search": search, "page_size": page_size,
+            "selected_department": department_id, "selected_status": status_filter,
+            "sort_by": sort_by, "direction": self.request.GET.get("direction", "asc"),
+            "can_view_salary": can_view_salary,
+            "is_super_admin": is_super_admin,
+            "departments": Department.objects.filter(is_active=True) if is_super_admin and not school else (Department.objects.filter(school=school, is_active=True) if school else []),
+            "employment_statuses": Staff.EmploymentStatus.choices,
+            "schools": School.objects.filter(is_active=True) if is_super_admin else [],
             "teacher_mode": teacher_mode,
             "active": "teachers" if teacher_mode else self.active_nav,
         })
@@ -3241,33 +3288,231 @@ class StaffAdminStaffCreateView(StaffAdminRequiredMixin, View):
     def post(self, request):
         from django.utils.crypto import get_random_string
 
+        is_super_admin = request.user.is_superuser or request.user.role == User.Role.SUPER_ADMIN
         school = (get_object_or_404(School, pk=request.POST.get("school_id"))
-                  if request.user.is_superuser and request.POST.get("school_id")
+                  if is_super_admin and request.POST.get("school_id")
                   else self.get_school(request))
-        username = request.POST.get("username", "").strip()
-        if not username:
-            return HttpResponseForbidden("Username is required.")
+        if school is None:
+            return HttpResponseForbidden("Select a school before enrolling a teacher.")
+        first_name = request.POST.get("first_name", "").strip()
+        last_name = request.POST.get("last_name", "").strip()
+        staff_id = request.POST.get("staff_id", "").strip()
+        job_title = request.POST.get("job_title", "").strip()
+        if not first_name or not last_name or not staff_id or not job_title:
+            return HttpResponseForbidden("First name, last name, Staff ID, and job title are required.")
+        if len(staff_id) > 30 or len(job_title) > 150:
+            return HttpResponseForbidden("Staff ID must be 30 characters or fewer and job title 150 characters or fewer.")
+        username = request.POST.get("username", "").strip() or slugify(staff_id).replace("-", "_") or "teacher"
+        if User.objects.filter(username=username).exists():
+            return HttpResponseForbidden("That username already exists. Enter a unique username.")
         requested_role = User.Role.TEACHER
 
         temporary_password = request.POST.get("password") or get_random_string(16)
-        new_user = User.objects.create_user(
-            username=username, password=temporary_password,
-            first_name=request.POST.get("first_name", ""),
-            last_name=request.POST.get("last_name", ""),
-            email=request.POST.get("email", ""),
-            role=requested_role,
-            must_change_password=True,
-        )
-        Staff.objects.create(
-            user=new_user, school=school, staff_id=request.POST.get("staff_id", ""),
-            department_id=request.POST.get("department_id") or None,
-            job_title=request.POST.get("job_title", ""),
-            date_hired=request.POST.get("date_hired") or datetime.date.today(),
-            salary=Decimal(request.POST.get("salary") or "0") if request.user.role == User.Role.MANAGER else Decimal("0"),
+        department_id = request.POST.get("department_id") or None
+        department = get_object_or_404(Department, pk=department_id, school=school) if department_id else None
+        try:
+            photo = validate_upload(request.FILES.get("photo"), validate_image_content, 5)
+            hired_date = datetime.date.fromisoformat(request.POST.get("date_hired", "")) if request.POST.get("date_hired") else datetime.date.today()
+            salary = Decimal(request.POST.get("salary") or "0") if is_super_admin or request.user.role == User.Role.MANAGER else Decimal("0")
+            if salary < 0:
+                raise ValueError("Salary cannot be negative.")
+            with transaction.atomic():
+                new_user = User.objects.create_user(
+                    username=username, password=temporary_password,
+                    first_name=first_name, last_name=last_name,
+                    email=request.POST.get("email", "").strip(),
+                    phone_number=request.POST.get("phone_number", "").strip(),
+                    role=requested_role, must_change_password=True,
+                )
+                teacher_profile = Staff.objects.create(
+                    user=new_user, school=school, staff_id=staff_id,
+                    department=department, job_title=job_title,
+                    date_hired=hired_date, salary=salary, photo=photo,
+                    national_id=request.POST.get("national_id", "").strip(),
+                    kra_pin=request.POST.get("kra_pin", "").strip(),
+                )
+        except (ValueError, TypeError, ValidationError, IntegrityError, InvalidOperation) as exc:
+            return HttpResponseForbidden(str(exc) or "A teacher with that Staff ID already exists.")
+        log_audit(
+            actor=request.user, action=AuditLog.Action.CREATE, request=request,
+            target_model="Staff", target_object_id=teacher_profile.pk,
+            description=f"Created teacher profile {teacher_profile.staff_id} at {school.name}.",
         )
         if not request.POST.get("password"):
             messages.success(request, f"Temporary sign-in password for {username}: {temporary_password}")
-        return redirect("dashboard:staff_admin_staff_list")
+        return redirect("dashboard:staff_admin_staff_list" + ("?teachers=1" if request.user.role != User.Role.MANAGER else ""))
+
+
+class StaffAdminTeacherImportTemplateView(StaffAdminRequiredMixin, View):
+    allowed_roles = [User.Role.SUPER_ADMIN, User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL]
+
+    def get(self, request):
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="teacher_import_template.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "name", "staff_id", "job_title", "department", "email", "phone_number",
+            "date_hired", "national_id", "kra_pin", "salary",
+        ])
+        writer.writerow([
+            "Jane Wanjiku", "TCH001", "Mathematics Teacher", "Mathematics",
+            "jane@example.com", "+254700000000", "2026-01-05", "12345678",
+            "A001234567X", "65000.00",
+        ])
+        return response
+
+
+class StaffAdminTeacherImportView(StaffAdminRequiredMixin, View):
+    allowed_roles = [User.Role.SUPER_ADMIN, User.Role.MANAGER, User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL]
+    deputy_write_allowed = True
+
+    def _rows_from_upload(self, uploaded):
+        filename = uploaded.name.lower()
+        if not filename.endswith((".csv", ".xlsx", ".pdf")):
+            raise ValueError("Upload a CSV, XLSX, or text-based PDF file.")
+        if filename.endswith(".xlsx"):
+            from openpyxl import load_workbook
+            workbook = load_workbook(uploaded, read_only=True, data_only=True)
+            values = list(workbook.active.values)
+            if not values:
+                return []
+            headers = [str(value or "").strip().lower() for value in values[0]]
+            return [dict(zip(headers, row, strict=False)) for row in values[1:] if any(row)]
+        if filename.endswith(".pdf"):
+            from pypdf import PdfReader
+            lines = [line.strip() for line in "\n".join(
+                page.extract_text() or "" for page in PdfReader(uploaded).pages
+            ).splitlines() if line.strip()]
+            if not lines:
+                return []
+            delimiter = "\t" if "\t" in lines[0] else ","
+            headers = [part.strip().lower() for part in lines[0].split(delimiter)]
+            return [dict(zip(headers, line.split(delimiter), strict=False)) for line in lines[1:]]
+        uploaded.seek(0)
+        return list(csv.DictReader(io.TextIOWrapper(uploaded, encoding="utf-8-sig")))
+
+    def post(self, request):
+        school = self.get_school(request)
+        uploaded = request.FILES.get("teacher_file")
+        if school is None or uploaded is None:
+            return HttpResponseForbidden("Select a school and upload a CSV, XLSX, or text-based PDF file.")
+        if uploaded.size > 10 * 1024 * 1024:
+            return HttpResponseForbidden("Teacher import files must be 10 MB or smaller.")
+        try:
+            rows = self._rows_from_upload(uploaded)
+            if not rows:
+                raise ValueError("The uploaded document contains no teacher rows.")
+            headers = {str(key).strip().lower() for key in rows[0]}
+            required = {"name", "staff_id", "job_title"}
+            missing = required - headers
+            if missing:
+                raise ValueError("Missing required columns: " + ", ".join(sorted(missing)))
+
+            from django.utils.crypto import get_random_string
+            from django.utils.text import slugify as make_slug
+
+            created = updated = 0
+            credential_rows = []
+            seen_staff_ids = set()
+            with transaction.atomic():
+                for line_number, raw in enumerate(rows, start=2):
+                    row = {
+                        str(key).strip().lower(): str(value).strip() if value is not None else ""
+                        for key, value in raw.items()
+                    }
+                    full_name = row.get("name", "").split()
+                    staff_id = row.get("staff_id", "")
+                    job_title = row.get("job_title", "")
+                    if not full_name or not staff_id or not job_title:
+                        raise ValueError(f"Row {line_number}: name, staff_id, and job_title are required.")
+                    if len(staff_id) > 30 or len(job_title) > 150:
+                        raise ValueError(f"Row {line_number}: staff_id must be 30 characters or fewer and job_title 150 characters or fewer.")
+                    if staff_id in seen_staff_ids:
+                        raise ValueError(f"Row {line_number}: duplicate Staff ID '{staff_id}' in this file.")
+                    seen_staff_ids.add(staff_id)
+                    first_name, last_name = full_name[0], " ".join(full_name[1:])
+                    staff = Staff.objects.filter(school=school, staff_id=staff_id).select_related("user").first()
+                    if staff and staff.user.role != User.Role.TEACHER:
+                        raise ValueError(f"Row {line_number}: Staff ID {staff_id} belongs to a non-teacher account.")
+                    department_name = row.get("department", "")
+                    department = None
+                    if department_name:
+                        department = Department.objects.filter(
+                            school=school, name__iexact=department_name, is_active=True,
+                        ).first()
+                        if department is None:
+                            raise ValueError(f"Row {line_number}: department '{department_name}' was not found.")
+                    hired_date = datetime.date.today()
+                    if row.get("date_hired"):
+                        try:
+                            hired_date = datetime.date.fromisoformat(row["date_hired"])
+                        except ValueError as exc:
+                            raise ValueError(f"Row {line_number}: date_hired must use YYYY-MM-DD and means the employment start date.") from exc
+                    salary = staff.salary if staff else Decimal("0")
+                    if row.get("salary") and (request.user.is_superuser or request.user.role in {User.Role.SUPER_ADMIN, User.Role.MANAGER}):
+                        try:
+                            salary = Decimal(row["salary"])
+                        except InvalidOperation as exc:
+                            raise ValueError(f"Row {line_number}: salary must be a valid amount.") from exc
+                        if salary < 0:
+                            raise ValueError(f"Row {line_number}: salary cannot be negative.")
+
+                    if staff:
+                        staff.user.first_name = first_name
+                        staff.user.last_name = last_name
+                        staff.user.email = row.get("email", "")
+                        staff.user.phone_number = row.get("phone_number", "")
+                        staff.user.save(update_fields=["first_name", "last_name", "email", "phone_number", "updated_at"])
+                        staff.job_title = job_title
+                        staff.department = department
+                        staff.date_hired = hired_date
+                        staff.national_id = row.get("national_id", "")
+                        staff.kra_pin = row.get("kra_pin", "")
+                        staff.salary = salary
+                        staff.save()
+                        updated += 1
+                    else:
+                        base_username = make_slug(staff_id).replace("-", "_")[:140] or "teacher"
+                        username = base_username
+                        suffix = 1
+                        while User.objects.filter(username=username).exists():
+                            suffix += 1
+                            username = f"{base_username}_{suffix}"
+                        temporary_password = get_random_string(16)
+                        teacher_user = User.objects.create_user(
+                            username=username, password=temporary_password,
+                            first_name=first_name, last_name=last_name,
+                            email=row.get("email", ""), phone_number=row.get("phone_number", ""),
+                            role=User.Role.TEACHER, must_change_password=True,
+                        )
+                        Staff.objects.create(
+                            user=teacher_user, school=school, staff_id=staff_id,
+                            job_title=job_title, department=department, date_hired=hired_date,
+                            national_id=row.get("national_id", ""), kra_pin=row.get("kra_pin", ""),
+                            salary=salary,
+                        )
+                        credential_rows.append((teacher_user.username, temporary_password))
+                        created += 1
+
+            if created or updated:
+                log_audit(
+                    actor=request.user,
+                    action=AuditLog.Action.CREATE if created else AuditLog.Action.UPDATE,
+                    request=request, target_model="Staff", target_object_id="bulk-import",
+                    description=f"Imported teacher records for {school.name}: {created} created, {updated} updated.",
+                )
+            if credential_rows:
+                response = HttpResponse(content_type="text/csv; charset=utf-8")
+                response["Content-Disposition"] = 'attachment; filename="new_teacher_temporary_credentials.csv"'
+                writer = csv.writer(response)
+                writer.writerow(["username", "temporary_password", "note"])
+                for username, password in credential_rows:
+                    writer.writerow([username, password, "Change password at first sign-in"])
+                return response
+            messages.success(request, f"Teacher import complete: {updated} existing teacher record(s) updated.")
+            return redirect("dashboard:staff_admin_staff_list")
+        except (ValueError, TypeError, KeyError, InvalidOperation, IntegrityError) as exc:
+            return HttpResponseForbidden(str(exc))
 
 
 class StaffAdminStaffDetailView(StaffAdminRequiredMixin, View):
@@ -3280,7 +3525,7 @@ class StaffAdminStaffDetailView(StaffAdminRequiredMixin, View):
 
     def get_staff(self, request, staff_id):
         queryset = Staff.objects.select_related("user", "school")
-        if not request.user.is_superuser:
+        if not (request.user.is_superuser or request.user.role == User.Role.SUPER_ADMIN):
             queryset = queryset.filter(school=self.get_school(request))
         if request.user.role in {User.Role.PRINCIPAL, User.Role.DEPUTY_PRINCIPAL}:
             queryset = queryset.filter(user__role=User.Role.TEACHER)
@@ -3292,6 +3537,8 @@ class StaffAdminStaffDetailView(StaffAdminRequiredMixin, View):
             "staff": staff, "active": self.active_nav,
             "qualifications": staff.qualifications.all(),
             "employment_statuses": Staff.EmploymentStatus.choices,
+            "can_view_salary": request.user.is_superuser or request.user.role in {User.Role.SUPER_ADMIN, User.Role.MANAGER},
+            "departments": Department.objects.filter(school=staff.school, is_active=True),
         })
 
     def post(self, request, staff_id):
@@ -3307,15 +3554,41 @@ class StaffAdminStaffDetailView(StaffAdminRequiredMixin, View):
             reactivate_staff(staff=staff, reactivated_by=request.user, request=request)
         else:
             # Edit profile fields.
+            staff.user.first_name = request.POST.get("first_name", staff.user.first_name).strip()
+            staff.user.last_name = request.POST.get("last_name", staff.user.last_name).strip()
+            staff.user.email = request.POST.get("email", staff.user.email).strip()
+            staff.user.phone_number = request.POST.get("phone_number", staff.user.phone_number).strip()
+            staff.user.save(update_fields=["first_name", "last_name", "email", "phone_number", "updated_at"])
             staff.job_title = request.POST.get("job_title", staff.job_title)
+            if "department_id" in request.POST:
+                department_id = request.POST.get("department_id", "").strip()
+                staff.department = get_object_or_404(Department, pk=department_id, school=staff.school) if department_id else None
+            if request.POST.get("date_hired"):
+                try:
+                    staff.date_hired = datetime.date.fromisoformat(request.POST["date_hired"])
+                except ValueError:
+                    return HttpResponseForbidden("Date hired must be a valid date.")
+            staff.national_id = request.POST.get("national_id", staff.national_id).strip()
+            staff.kra_pin = request.POST.get("kra_pin", staff.kra_pin).strip()
             staff.emergency_contact_name = request.POST.get(
                 "emergency_contact_name", staff.emergency_contact_name
             )
             staff.emergency_contact_phone = request.POST.get(
                 "emergency_contact_phone", staff.emergency_contact_phone
             )
-            if request.user.role == User.Role.MANAGER:
-                staff.salary = Decimal(request.POST.get("salary") or staff.salary or "0")
+            if request.user.is_superuser or request.user.role == User.Role.MANAGER:
+                try:
+                    salary = Decimal(request.POST.get("salary") or staff.salary or "0")
+                except InvalidOperation:
+                    return HttpResponseForbidden("Enter a valid salary amount.")
+                if salary < 0:
+                    return HttpResponseForbidden("Salary cannot be negative.")
+                staff.salary = salary
+            if request.FILES.get("photo"):
+                try:
+                    staff.photo = validate_upload(request.FILES["photo"], validate_image_content, 5)
+                except (ValidationError, ValueError, FileValidationError) as exc:
+                    return HttpResponseForbidden(str(exc))
             staff.save()
         return redirect("dashboard:staff_admin_staff_detail", staff_id=staff.pk)
 
@@ -3841,13 +4114,33 @@ class AcademicAdminStudentsView(AcademicAdminRequiredMixin, TemplateView):
         else:
             curriculum_id = ""
 
+        gender_filter = self.request.GET.get("gender", "").strip()
+        if gender_filter in Student.Gender.values:
+            students_qs = students_qs.filter(gender=gender_filter)
+        else:
+            gender_filter = ""
+        status_filter = self.request.GET.get("status", "").strip()
+        if status_filter in Student.Status.values:
+            students_qs = students_qs.filter(status=status_filter)
+        else:
+            status_filter = ""
+
         search = self.request.GET.get("q", "").strip()
         if search:
-            from django.db.models import Count, Q
             students_qs = students_qs.filter(
                 Q(admission_number__icontains=search) | Q(user__first_name__icontains=search)
                 | Q(user__last_name__icontains=search)
             )
+
+        sort_by = self.request.GET.get("sort", "class")
+        sort_options = {
+            "class": "current_class__name", "name": "user__last_name",
+            "admission_number": "admission_number", "gender": "gender", "status": "status",
+        }
+        if sort_by not in sort_options:
+            sort_by = "class"
+        direction = "-" if self.request.GET.get("direction") == "desc" else ""
+        students_qs = students_qs.order_by(f"{direction}{sort_options[sort_by]}", "user__first_name", "admission_number")
 
         from django.core.paginator import Paginator
         page_size_raw = self.request.GET.get("page_size", "25")
@@ -3864,6 +4157,10 @@ class AcademicAdminStudentsView(AcademicAdminRequiredMixin, TemplateView):
             "page_obj": page_obj, "search": search, "page_size": page_size,
             "selected_class_id": class_id,
             "selected_curriculum_id": curriculum_id,
+            "selected_gender": gender_filter, "selected_status": status_filter,
+            "sort_by": sort_by, "direction": self.request.GET.get("direction", "asc"),
+            "status_choices": Student.Status.choices,
+            "gender_choices": Student.Gender.choices,
             "classes": Class.objects.filter(school=school, is_active=True).select_related("curriculum").order_by("curriculum__name", "level_order", "name") if school else [],
             "curricula": Curriculum.objects.filter(school=school, is_active=True).order_by("name") if school else [],
             "transport_routes": FeeStructureTransport.objects.filter(

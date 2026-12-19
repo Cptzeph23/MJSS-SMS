@@ -211,7 +211,7 @@ class StaffAdmin(admin.ModelAdmin):
         "employment_status", "employment_type", "is_active",
     )
     list_filter = ("school", "department", "employment_status", "employment_type", "is_active")
-    search_fields = ("staff_id", "user__first_name", "user__last_name", "job_title")
+    search_fields = ("staff_id", "user__first_name", "user__last_name", "job_title", "national_id", "kra_pin")
     inlines = [StaffQualificationInline]
 
 
