@@ -13,7 +13,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.contrib import messages
 from django.http import Http404, HttpResponse, HttpResponseForbidden, JsonResponse, FileResponse
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q
+from django.db.models import Count, F, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
@@ -4486,8 +4486,14 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
             assignments = assignments.filter(teacher__user__role=User.Role.TEACHER)
         class_subjects = ClassSubject.objects.filter(
             class_group__school=school, class_group__curriculum=selected_curriculum,
+            class_group__is_active=True,
             is_active=True,
-        ).select_related("class_group", "subject").order_by(
+        ).select_related("class_group", "subject").annotate(
+            scheduled_lessons=Count(
+                "timetable_slots",
+                filter=Q(timetable_slots__term=selected_term),
+            )
+        ).order_by(
             "class_group__level_order", "class_group__name", "subject__name",
         ) if school and selected_curriculum else ClassSubject.objects.none()
         slots = TimetableSlot.objects.filter(
@@ -4583,7 +4589,24 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
                     curriculum=curriculum, term=term, created_by=request.user,
                     request=request,
                 )
-                messages.success(request, f"Timetable populated with {created_count} subject lesson slots.")
+                requested_count = ClassSubject.objects.filter(
+                    class_group__curriculum=curriculum,
+                    class_group__is_active=True,
+                    is_active=True,
+                    weekly_lessons__gt=0,
+                ).aggregate(total=Sum("weekly_lessons"))["total"] or 0
+                if created_count < requested_count:
+                    messages.warning(
+                        request,
+                        f"Placed {created_count} of {requested_count} configured weekly lesson slots "
+                        "within the available curriculum periods. All classes have one subject per period. "
+                        "Update lesson counts or add timetable periods, then rebuild to place the remainder.",
+                    )
+                else:
+                    messages.success(
+                        request,
+                        f"Timetable populated with all {created_count} configured subject lesson slots.",
+                    )
             elif action == "delete_period":
                 period = get_object_or_404(
                     Period, pk=request.POST.get("period_id"), school=school,

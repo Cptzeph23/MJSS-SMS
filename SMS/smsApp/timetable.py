@@ -208,17 +208,9 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
         Q(period__curriculum=curriculum)
         | Q(class_group__curriculum=curriculum)
     )
-    existing_slot_rows = list(
-        existing_slots.values_list(
-            "pk", "teacher_id", "room_id", "teaching_assignment_id"
-        )
-    )
-    if any(teacher_id or room_id or assignment_id for _, teacher_id, room_id, assignment_id in existing_slot_rows):
-        raise ValueError(
-            "This curriculum has lessons with teacher or room assignments. Remove those assignments before rebuilding its subject timetable."
-        )
-    if existing_slot_rows:
-        existing_slots.filter(pk__in=[row[0] for row in existing_slot_rows]).delete()
+    existing_slot_ids = list(existing_slots.values_list("pk", flat=True))
+    if existing_slot_ids:
+        existing_slots.filter(pk__in=existing_slot_ids).delete()
 
     if not curriculum.timetable_periods.exists():
         generate_curriculum_periods(curriculum=curriculum)
@@ -247,16 +239,9 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
         weekly_lessons__gt=0,
     ).select_related("subject").order_by("subject__name"):
         class_subjects_by_class[class_subject.class_group_id].append(class_subject)
-    classes_without_subjects = [
-        class_group.display_name
-        for class_group in classes
-        if not class_subjects_by_class[class_group.pk]
-    ]
-    if classes_without_subjects:
-        missing = ", ".join(classes_without_subjects)
+    if not any(class_subjects_by_class.values()):
         raise ValueError(
-            f"Add active class subjects with weekly lesson counts for: {missing}. "
-            "No timetable slots were created."
+            f"No active class subjects with weekly lesson counts are configured for {curriculum.name}."
         )
 
     assignments_by_class_subject = {
@@ -270,6 +255,8 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
     created_slots = 0
     for class_group in classes:
         class_subjects = class_subjects_by_class[class_group.pk]
+        if not class_subjects:
+            continue
         for class_subject in class_subjects:
             if class_subject.double_lessons_per_week * 2 > class_subject.weekly_lessons:
                 raise ValueError(
@@ -277,30 +264,49 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
                     "double-lesson periods than its weekly lesson count."
                 )
 
-        weekly_slot_demand = sum(subject.weekly_lessons for subject in class_subjects)
         available_slots = sum(day_capacity.values())
-        if weekly_slot_demand > available_slots:
-            subject_summary = ", ".join(
-                f"{item.subject.name} {item.weekly_lessons}"
-                for item in class_subjects
-            )
+        if not available_slots:
             raise ValueError(
-                f"{class_group.display_name} requires {weekly_slot_demand} weekly lesson periods, "
-                f"but its curriculum calendar has {available_slots}. "
-                f"Review the configured lesson load. Subjects: {subject_summary}."
+                f"No lesson periods are available in the {curriculum.name} timetable."
             )
+        requested_slots = sum(subject.weekly_lessons for subject in class_subjects)
+        slots_to_place = min(requested_slots, available_slots)
+        lesson_targets = {subject.pk: 0 for subject in class_subjects}
+        for _ in range(slots_to_place):
+            eligible_subjects = [
+                subject for subject in class_subjects
+                if lesson_targets[subject.pk] < subject.weekly_lessons
+            ]
+            subject = min(
+                eligible_subjects,
+                key=lambda item: (
+                    lesson_targets[item.pk] / item.weekly_lessons,
+                    not item.is_compulsory,
+                    item.subject.name.casefold(),
+                    item.pk,
+                ),
+            )
+            lesson_targets[subject.pk] += 1
 
         class_load = {day: 0 for day in SCHOOL_DAYS}
         occupied = {day: set() for day in SCHOOL_DAYS}
         planned_slots = []
         ordered_subjects = sorted(
             class_subjects,
-            key=lambda subject: subject.weekly_lessons,
-            reverse=True,
+            key=lambda subject: (
+                not subject.is_compulsory,
+                -lesson_targets[subject.pk],
+                subject.subject.name.casefold(),
+            ),
         )
         for class_subject in ordered_subjects:
-            lane_capacity = class_subject.weekly_lessons
-            maximum_double = class_subject.double_lessons_per_week
+            lane_capacity = lesson_targets[class_subject.pk]
+            maximum_double = min(
+                class_subject.double_lessons_per_week,
+                lane_capacity // 2,
+            )
+            if not lane_capacity:
+                continue
             double_pairs = []
             lane_positions = []
 
@@ -377,20 +383,20 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
             ]
             selected_days = {day for day, _ in subject_positions}
             for position in other_positions:
-                if len(subject_positions) >= class_subject.weekly_lessons:
+                if len(subject_positions) >= lane_capacity:
                     break
                 if position[0] not in selected_days:
                     subject_positions.append(position)
                     selected_days.add(position[0])
-            if len(subject_positions) < class_subject.weekly_lessons:
+            if len(subject_positions) < lane_capacity:
                 for position in other_positions:
-                    if len(subject_positions) >= class_subject.weekly_lessons:
+                    if len(subject_positions) >= lane_capacity:
                         break
                     if position not in subject_positions:
                         subject_positions.append(position)
-            if len(subject_positions) != class_subject.weekly_lessons:
+            if len(subject_positions) != lane_capacity:
                 raise ValueError(
-                    f"Could not place {class_subject.weekly_lessons} weekly lessons for "
+                    f"Could not place {lane_capacity} scheduled lessons for "
                     f"{class_subject.subject} in {class_group}."
                 )
             planned_slots.extend(
@@ -525,17 +531,16 @@ def build_curriculum_schedule(curriculum):
 
 @transaction.atomic
 def generate_curriculum_periods(*, curriculum):
-    """Replace an unassigned curriculum calendar with its computed periods."""
+    """Create or replace a curriculum calendar when its periods are unused."""
     _curriculum_key(curriculum)  # Fail before touching existing records.
-    if (
-        TimetableSlot.objects.filter(period__curriculum=curriculum).exists()
-        or TimetableSlot.objects.filter(
-            teaching_assignment__class_subject__class_group__curriculum=curriculum
-        ).exists()
-    ):
-        raise ValueError("This curriculum already has scheduled lessons. Clear those assignments before rebuilding its periods.")
+    periods = curriculum.timetable_periods.all()
+    if TimetableSlot.objects.filter(period__in=periods).exists():
+        raise ValueError(
+            "This curriculum period layout is in use by scheduled lessons. "
+            "Keep the existing periods and rebuild subject slots instead."
+        )
 
-    curriculum.timetable_periods.all().delete()
+    periods.delete()
     generated = build_curriculum_schedule(curriculum)
     Period.objects.bulk_create([
         Period(
