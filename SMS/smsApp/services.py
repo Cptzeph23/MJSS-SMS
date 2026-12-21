@@ -2441,20 +2441,13 @@ def create_timetable_slot(
     class_conflicts = TimetableSlot.objects.filter(
         class_group=class_group, term=term, day_of_week=day_of_week,
         **overlapping_periods,
-    ).select_related("class_subject")
+    )
     if class_conflicts.exists():
-        for existing in class_conflicts:
-            parallel_allowed = (
-                not class_subject.is_compulsory
-                and not existing.class_subject.is_compulsory
-                and existing.class_subject.elective_group == class_subject.elective_group
-            )
-            if not parallel_allowed:
-                raise ValueError(
-                    f"{class_group} already has a lesson scheduled on "
-                    f"{day_of_week} during {period.start_time}-{period.end_time}; "
-                    "the requested time overlaps a non-parallel subject."
-                )
+        raise ValueError(
+            f"{class_group} already has a lesson scheduled on "
+            f"{day_of_week} during {period.start_time}-{period.end_time}. "
+            "A class can have only one subject in each period."
+        )
 
     slot = TimetableSlot.objects.create(
         teaching_assignment=teaching_assignment, class_subject=class_subject,
