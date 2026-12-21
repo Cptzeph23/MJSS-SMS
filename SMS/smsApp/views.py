@@ -3749,10 +3749,24 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         school = self.get_school(self.request)
-        classes = Class.objects.filter(school=school, is_active=True).select_related("curriculum", "program") if school else Class.objects.none()
+        classes = (
+            Class.objects.filter(school=school, is_active=True)
+            .select_related("curriculum", "program")
+            .prefetch_related("streams")
+            .annotate(
+                configured_subject_count=Count(
+                    "class_subjects", filter=Q(class_subjects__is_active=True)
+                )
+            )
+            if school else Class.objects.none()
+        )
         curricula = Curriculum.objects.filter(school=school, is_active=True) if school else Curriculum.objects.none()
         subjects = Subject.objects.filter(school=school, is_active=True).select_related("department") if school else Subject.objects.none()
-        class_subjects = ClassSubject.objects.filter(class_group__school=school, is_active=True).select_related("class_group", "subject") if school else ClassSubject.objects.none()
+        class_subjects = (
+            ClassSubject.objects.filter(class_group__school=school, is_active=True)
+            .select_related("class_group__curriculum", "class_group__program", "subject")
+            if school else ClassSubject.objects.none()
+        )
         teaching_staff = Staff.objects.filter(
             school=school, is_active=True,
             employment_status=Staff.EmploymentStatus.ACTIVE,
@@ -3763,14 +3777,13 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
             "school": school,
             "classes": classes,
             "curricula": curricula,
-            "streams": Stream.objects.filter(class_group__school=school, is_active=True).select_related("class_group") if school else [],
             "subjects": subjects,
             "departments": Department.objects.filter(school=school, is_active=True) if school else [],
             "class_subjects": class_subjects,
             "teachers": teaching_staff,
             "students": Student.objects.filter(school=school, is_active=True).select_related("user", "current_class") if school else [],
             "guardians": Guardian.objects.filter(school=school, is_active=True) if school and self.request.user.role in {User.Role.MANAGER, User.Role.PRINCIPAL} else [],
-            "academic_years": AcademicYear.objects.filter(school=school) if school else [],
+            "academic_years": AcademicYear.objects.filter(school=school).prefetch_related("terms") if school else [],
             "terms": Term.objects.filter(academic_year__school=school) if school else [],
             "assessment_types": AssessmentType.objects.filter(school=school, is_active=True) if school else [],
             "structures": AssessmentStructure.objects.filter(school=school).select_related("term", "subject").prefetch_related("components__assessment_type") if school else [],
@@ -3835,11 +3848,21 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
                 head = head_queryset.filter(pk=request.POST.get("head_id")).first() if request.POST.get("head_id") else None
                 Department.objects.create(school=school, head=head, name=request.POST.get("name", "").strip(), code=request.POST.get("code", "").strip())
             elif action == "add_curriculum":
-                Curriculum.objects.create(
-                    school=school, code=request.POST.get("code", "").strip().upper(),
-                    name=request.POST.get("name", "").strip(),
-                    description=request.POST.get("description", "").strip(),
-                )
+                code = request.POST.get("code", "").strip().upper()
+                name = request.POST.get("name", "").strip()
+                duplicate = Curriculum.objects.filter(school=school).filter(
+                    Q(code__iexact=code) | Q(name__iexact=name)
+                ).exists()
+                if duplicate:
+                    messages.error(request, "That curriculum already exists.")
+                else:
+                    try:
+                        Curriculum.objects.create(
+                            school=school, code=code, name=name,
+                            description=request.POST.get("description", "").strip(),
+                        )
+                    except IntegrityError:
+                        messages.error(request, "That curriculum already exists.")
             elif action == "add_academic_year":
                 AcademicYear.objects.create(school=school, name=request.POST.get("name", "").strip(), start_date=datetime.date.fromisoformat(request.POST.get("start_date")), end_date=datetime.date.fromisoformat(request.POST.get("end_date")), is_current=request.POST.get("is_current") == "on")
             elif action == "add_term":
@@ -3859,7 +3882,28 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
                 department = Department.objects.filter(pk=request.POST.get("department_id"), school=school).first() if request.POST.get("department_id") else None
                 class_teacher = User.objects.filter(pk=request.POST.get("class_teacher_id"), staff_profile__school=school, role=User.Role.TEACHER).first() if request.POST.get("class_teacher_id") else None
                 curriculum = get_object_or_404(Curriculum, pk=request.POST.get("curriculum_id"), school=school, is_active=True)
-                Class.objects.create(school=school, curriculum=curriculum, department=department, class_teacher=class_teacher, name=request.POST.get("name", "").strip(), level_order=int(request.POST.get("level_order") or 0))
+                name = request.POST.get("name", "").strip()
+                existing_class = Class.objects.filter(
+                    curriculum=curriculum, name__iexact=name
+                ).first()
+                if existing_class:
+                    if not existing_class.is_active:
+                        existing_class.is_active = True
+                        existing_class.save(update_fields=["is_active", "updated_at"])
+                    messages.error(
+                        request,
+                        "That class already exists in this curriculum and is available in the class lists.",
+                    )
+                else:
+                    try:
+                        Class.objects.create(
+                            school=school, curriculum=curriculum,
+                            department=department, class_teacher=class_teacher,
+                            name=name,
+                            level_order=int(request.POST.get("level_order") or 0),
+                        )
+                    except IntegrityError:
+                        messages.error(request, "That class already exists in this curriculum.")
             elif action == "add_subject":
                 department = Department.objects.filter(pk=request.POST.get("department_id"), school=school).first() if request.POST.get("department_id") else None
                 Subject.objects.create(school=school, code=request.POST.get("code", "").strip(), name=request.POST.get("name", "").strip(), description=request.POST.get("description", "").strip(), department=department)

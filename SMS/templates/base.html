@@ -253,7 +253,7 @@
         <main class="sms-main p-4">
             {% if messages %}
                 {% for message in messages %}
-                    <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show" role="alert">
+                    <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show" role="alert"{% if 'error' in message.tags %} data-autodismiss="5000"{% endif %}>
                         {{ message }}
                         <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
                     </div>
@@ -310,6 +310,7 @@
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>
 (function(){
+  document.querySelectorAll('.alert[data-autodismiss]').forEach(alert=>setTimeout(()=>{if(window.bootstrap)bootstrap.Alert.getOrCreateInstance(alert).close();},Number(alert.dataset.autodismiss)||5000));
   document.querySelectorAll('[data-toggle-password]').forEach(button=>button.addEventListener('click',()=>{const input=button.parentElement.querySelector('input[type="password"]')||button.parentElement.querySelector('input:not([type="hidden"])');if(!input)return;input.type=input.type==='password'?'text':'password';button.setAttribute('aria-label',input.type==='password'?'Show password':'Hide password');button.innerHTML=input.type==='password'?'<i class="bi bi-eye"></i>':'<i class="bi bi-eye-slash"></i>'; }));
   if(document.body.dataset.userRole==='DEPUTY_PRINCIPAL')document.querySelectorAll('.config-card').forEach(card=>{if(card.querySelector('input[name="action"][value="enroll_student"],input[name="action"][value="link_guardian"]'))card.remove();});
   const loading=document.getElementById('sms-navigation-loading');
