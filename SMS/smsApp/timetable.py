@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import time
+import random
 import re
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 from .models import ClassSubject, Curriculum, Period, Subject, TeachingAssignment, TimetableSlot
@@ -252,23 +253,28 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
             is_active=True,
         ).select_related("teacher")
     }
+    teacher_bookings = defaultdict(list)
+    for teacher_id, day, start_time, end_time in TimetableSlot.objects.filter(
+        term=term, teacher__isnull=False,
+    ).values_list(
+        "teacher_id", "day_of_week", "period__start_time", "period__end_time",
+    ):
+        teacher_bookings[teacher_id].append((day, start_time, end_time))
+
+    def teacher_is_free(teacher_id, day, period):
+        if teacher_id is None:
+            return True
+        return not any(
+            booked_day == day
+            and booked_start < period.end_time
+            and booked_end > period.start_time
+            for booked_day, booked_start, booked_end in teacher_bookings[teacher_id]
+        )
+
     created_slots = 0
     for class_group in classes:
         class_subjects = class_subjects_by_class[class_group.pk]
-        if not class_subjects:
-            continue
-        for class_subject in class_subjects:
-            if class_subject.double_lessons_per_week * 2 > class_subject.weekly_lessons:
-                raise ValueError(
-                    f"{class_subject.subject} in {class_group.display_name} has more "
-                    "double-lesson periods than its weekly lesson count."
-                )
-
         available_slots = sum(day_capacity.values())
-        if not available_slots:
-            raise ValueError(
-                f"No lesson periods are available in the {curriculum.name} timetable."
-            )
         requested_slots = sum(subject.weekly_lessons for subject in class_subjects)
         slots_to_place = min(requested_slots, available_slots)
         lesson_targets = {subject.pk: 0 for subject in class_subjects}
@@ -288,134 +294,120 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
             )
             lesson_targets[subject.pk] += 1
 
-        class_load = {day: 0 for day in SCHOOL_DAYS}
         occupied = {day: set() for day in SCHOOL_DAYS}
-        planned_slots = []
-        ordered_subjects = sorted(
-            class_subjects,
-            key=lambda subject: (
-                not subject.is_compulsory,
-                -lesson_targets[subject.pk],
-                subject.subject.name.casefold(),
-            ),
-        )
-        for class_subject in ordered_subjects:
-            lane_capacity = lesson_targets[class_subject.pk]
-            maximum_double = min(
-                class_subject.double_lessons_per_week,
-                lane_capacity // 2,
-            )
-            if not lane_capacity:
+        subject_order = list(class_subjects)
+        random.shuffle(subject_order)
+
+        for class_subject in subject_order:
+            target = lesson_targets[class_subject.pk]
+            if not target:
                 continue
-            double_pairs = []
-            lane_positions = []
 
-            for _ in range(maximum_double):
-                pair_options = []
-                used_pair_days = {day for day, _, _ in double_pairs}
-                for day in SCHOOL_DAYS:
-                    day_periods = periods_by_day[day]
-                    for first, second in zip(day_periods, day_periods[1:]):
-                        if (
-                            first.end_time == second.start_time
-                            and first.pk not in occupied[day]
-                            and second.pk not in occupied[day]
-                        ):
-                            pair_options.append((
-                                day in used_pair_days,
-                                class_load[day] / max(day_capacity[day], 1),
-                                day,
-                                first.start_time,
-                                first,
-                                second,
-                            ))
-                if not pair_options:
-                    raise ValueError(
-                        f"No adjacent periods are available for all double lessons in {class_group}."
-                    )
-                _, _, pair_day, _, first, second = min(
-                    pair_options, key=lambda option: option[:4]
-                )
-                double_pairs.append((pair_day, first, second))
-                for period in (first, second):
-                    occupied[pair_day].add(period.pk)
-                    class_load[pair_day] += 1
-                    lane_positions.append((pair_day, period))
-
-            singles_needed = lane_capacity - len(lane_positions)
-            days_already_used = {day for day, _ in lane_positions}
-            while singles_needed:
-                day_candidates = []
-                for day in SCHOOL_DAYS:
-                    free_periods = [
-                        period for period in periods_by_day[day]
-                        if period.pk not in occupied[day]
-                    ]
-                    if free_periods:
-                        day_candidates.append((
-                            day in days_already_used,
-                            class_load[day] / max(day_capacity[day], 1),
-                            day,
-                            free_periods,
-                        ))
-                if not day_candidates:
-                    raise ValueError(
-                        f"There are not enough weekly periods to place all subjects for {class_group}."
-                    )
-                _, _, day, free_periods = min(day_candidates, key=lambda item: item[:3])
-                period = free_periods[0]
-                occupied[day].add(period.pk)
-                class_load[day] += 1
-                lane_positions.append((day, period))
-                days_already_used.add(day)
-                singles_needed -= 1
-
-            lane_positions.sort(key=lambda item: (SCHOOL_DAYS.index(item[0]), item[1].start_time))
-            double_positions = [
-                (day, period)
-                for day, first, second in double_pairs
-                for period in (first, second)
-            ]
-            subject_positions = list(double_positions)
-            other_positions = [
-                position for position in lane_positions
-                if position not in double_positions
-            ]
-            selected_days = {day for day, _ in subject_positions}
-            for position in other_positions:
-                if len(subject_positions) >= lane_capacity:
-                    break
-                if position[0] not in selected_days:
-                    subject_positions.append(position)
-                    selected_days.add(position[0])
-            if len(subject_positions) < lane_capacity:
-                for position in other_positions:
-                    if len(subject_positions) >= lane_capacity:
-                        break
-                    if position not in subject_positions:
-                        subject_positions.append(position)
-            if len(subject_positions) != lane_capacity:
-                raise ValueError(
-                    f"Could not place {lane_capacity} scheduled lessons for "
-                    f"{class_subject.subject} in {class_group}."
-                )
-            planned_slots.extend(
-                (class_subject, day, period)
-                for day, period in subject_positions
-            )
-
-        for class_subject, day, period in planned_slots:
             assignment = assignments_by_class_subject.get(class_subject.pk)
-            create_timetable_slot(
-                teaching_assignment=assignment,
-                class_subject=class_subject,
-                term=term,
-                day_of_week=day,
-                period=period,
-                created_by=created_by,
-                request=request,
+            teacher_id = assignment.teacher_id if assignment else None
+            subject_days = set()
+            requested_double_pairs = min(
+                class_subject.double_lessons_per_week,
+                target // 2,
             )
-            created_slots += 1
+            for _ in range(requested_double_pairs):
+                pair_options = [
+                    (day, first, second)
+                    for day in SCHOOL_DAYS
+                    for first, second in zip(periods_by_day[day], periods_by_day[day][1:])
+                    if first.end_time == second.start_time
+                    and first.pk not in occupied[day]
+                    and second.pk not in occupied[day]
+                    and teacher_is_free(teacher_id, day, first)
+                    and teacher_is_free(teacher_id, day, second)
+                ]
+                if not pair_options:
+                    break
+                fresh_day_options = [pair for pair in pair_options if pair[0] not in subject_days]
+                random.shuffle(fresh_day_options or pair_options)
+                candidates = fresh_day_options or pair_options
+                pair_placed = False
+                for day, first, second in candidates:
+                    try:
+                        with transaction.atomic():
+                            create_timetable_slot(
+                                teaching_assignment=assignment,
+                                class_subject=class_subject,
+                                term=term,
+                                day_of_week=day,
+                                period=first,
+                                created_by=created_by,
+                                request=request,
+                            )
+                            create_timetable_slot(
+                                teaching_assignment=assignment,
+                                class_subject=class_subject,
+                                term=term,
+                                day_of_week=day,
+                                period=second,
+                                created_by=created_by,
+                                request=request,
+                            )
+                    except (IntegrityError, ValueError) as exc:
+                        if f"{class_group} already has a lesson scheduled" in str(exc):
+                            occupied[day].update((first.pk, second.pk))
+                        continue
+                    occupied[day].update((first.pk, second.pk))
+                    subject_days.add(day)
+                    if teacher_id is not None:
+                        teacher_bookings[teacher_id].extend((
+                            (day, first.start_time, first.end_time),
+                            (day, second.start_time, second.end_time),
+                        ))
+                    created_slots += 2
+                    pair_placed = True
+                    break
+                if not pair_placed:
+                    break
+
+            singles_to_place = target - (requested_double_pairs * 2)
+            for _ in range(singles_to_place):
+                candidates = [
+                    (day, period)
+                    for day in SCHOOL_DAYS
+                    for period in periods_by_day[day]
+                    if period.pk not in occupied[day]
+                    and teacher_is_free(teacher_id, day, period)
+                ]
+                fresh_day_candidates = [
+                    candidate for candidate in candidates
+                    if candidate[0] not in subject_days
+                ]
+                candidates = fresh_day_candidates or candidates
+                random.shuffle(candidates)
+                lesson_placed = False
+                for day, period in candidates:
+                    try:
+                        create_timetable_slot(
+                            teaching_assignment=assignment,
+                            class_subject=class_subject,
+                            term=term,
+                            day_of_week=day,
+                            period=period,
+                            created_by=created_by,
+                            request=request,
+                        )
+                    except (IntegrityError, ValueError) as exc:
+                        if f"{class_group} already has a lesson scheduled" in str(exc):
+                            occupied[day].add(period.pk)
+                        continue
+                    occupied[day].add(period.pk)
+                    subject_days.add(day)
+                    if teacher_id is not None:
+                        teacher_bookings[teacher_id].append(
+                            (day, period.start_time, period.end_time)
+                        )
+                    created_slots += 1
+                    lesson_placed = True
+                    break
+                if not lesson_placed:
+                    break
+
     return created_slots
 
 

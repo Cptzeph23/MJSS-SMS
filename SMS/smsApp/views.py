@@ -4599,8 +4599,8 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
                     messages.warning(
                         request,
                         f"Placed {created_count} of {requested_count} configured weekly lesson slots "
-                        "within the available curriculum periods. All classes have one subject per period. "
-                        "Update lesson counts or add timetable periods, then rebuild to place the remainder.",
+                        "without overlapping class or teacher timetables. All classes have one subject per period. "
+                        "Update lesson counts or timetable availability, then rebuild to place the remainder.",
                     )
                 else:
                     messages.success(
