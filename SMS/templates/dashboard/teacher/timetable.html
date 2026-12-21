@@ -36,6 +36,7 @@
             </tbody>
         </table>
     </div>
+    {% if not slots %}<p class="small text-muted mt-3 mb-0">Your assigned classes and subjects will appear here once a timetable has been generated and those lessons are assigned to you. This page combines all curricula you teach.</p>{% endif %}
     {% if not schedule_rows %}<p class="text-muted small mt-3 mb-0">Once periods are configured, the full school day will appear here, including unassigned periods and breaks.</p>{% endif %}
 </div>
 {% endblock %}

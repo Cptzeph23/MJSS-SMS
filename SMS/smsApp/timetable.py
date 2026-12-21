@@ -9,7 +9,7 @@ import re
 from django.db import transaction
 from django.db.models import Q
 
-from .models import ClassSubject, Period, Subject, TimetableSlot
+from .models import ClassSubject, Period, Subject, TeachingAssignment, TimetableSlot
 
 
 SCHOOL_DAYS = ("MON", "TUE", "WED", "THU", "FRI")
@@ -211,43 +211,77 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
 
     if not curriculum.timetable_periods.exists():
         generate_curriculum_periods(curriculum=curriculum)
-    populate_curriculum_subjects(curriculum=curriculum)
 
-    periods_by_day = {}
-    for day in SCHOOL_DAYS:
-        periods_by_day[day] = list(
-            curriculum.timetable_periods.filter(is_break=False)
-            .order_by("start_time", "end_time", "order")
-        )
-        periods_by_day[day] = [
-            period for period in periods_by_day[day]
+    curriculum_periods = list(
+        curriculum.timetable_periods.filter(is_break=False)
+        .order_by("start_time", "end_time", "order")
+    )
+    periods_by_day = {
+        day: [
+            period for period in curriculum_periods
             if not period.days_of_week or day in period.days_of_week
         ]
+        for day in SCHOOL_DAYS
+    }
     day_capacity = {day: len(periods) for day, periods in periods_by_day.items()}
 
     classes = list(curriculum.classes.filter(is_active=True).order_by("level_order", "name"))
+    if not classes:
+        raise ValueError(f"No active classes are configured for {curriculum.name}.")
+
+    class_subjects_by_class = defaultdict(list)
+    for class_subject in ClassSubject.objects.filter(
+        class_group__in=classes,
+        is_active=True,
+        weekly_lessons__gt=0,
+    ).select_related("subject").order_by("subject__name"):
+        class_subjects_by_class[class_subject.class_group_id].append(class_subject)
+    classes_without_subjects = [
+        class_group.display_name
+        for class_group in classes
+        if not class_subjects_by_class[class_group.pk]
+    ]
+    if classes_without_subjects:
+        missing = ", ".join(classes_without_subjects)
+        raise ValueError(
+            f"Add active class subjects with weekly lesson counts for: {missing}. "
+            "No timetable slots were created."
+        )
+
+    assignments_by_class_subject = {
+        assignment.class_subject_id: assignment
+        for assignment in TeachingAssignment.objects.filter(
+            class_subject__class_group__curriculum=curriculum,
+            term=term,
+            is_active=True,
+        ).select_related("teacher")
+    }
     created_slots = 0
     for class_group in classes:
-        class_subjects = list(ClassSubject.objects.filter(
-            class_group=class_group, is_active=True, weekly_lessons__gt=0,
-        ).select_related("subject").order_by("subject__name"))
+        class_subjects = class_subjects_by_class[class_group.pk]
         lanes = {}
         for class_subject in class_subjects:
             lane_key = (
                 f"elective:{class_subject.elective_group}"
-                if not class_subject.is_compulsory and class_subject.elective_group
+                if not class_subject.is_compulsory
                 else f"subject:{class_subject.pk}"
             )
+            if not class_subject.is_compulsory and not class_subject.elective_group:
+                # Subject combinations have not been configured yet. Keep
+                # optional subjects in the provisional parallel block agreed
+                # for the sample timetable.
+                lane_key = "elective:PROVISIONAL OPTIONS"
             lanes.setdefault(lane_key, []).append(class_subject)
 
+        for class_subject in class_subjects:
+            if class_subject.double_lessons_per_week * 2 > class_subject.weekly_lessons:
+                raise ValueError(
+                    f"{class_subject.subject} in {class_group.display_name} has more "
+                    "double-lesson periods than its weekly lesson count."
+                )
+
         weekly_slot_demand = sum(
-            max(
-                max(subject.weekly_lessons for subject in lane),
-                max(
-                    (subject.weekly_lessons for subject in lane if not subject.double_lessons_per_week),
-                    default=0,
-                ) + max(subject.double_lessons_per_week for subject in lane),
-            )
+            max(subject.weekly_lessons for subject in lane)
             for lane in lanes.values()
         )
         available_slots = sum(day_capacity.values())
@@ -259,7 +293,7 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
             raise ValueError(
                 f"{class_group.display_name} requires {weekly_slot_demand} weekly lesson periods "
                 f"after elective parallelization, but its curriculum calendar has {available_slots}. "
-                f"Review the documented load before creating slots. Listed subjects: {subject_summary}."
+                f"Review the configured lesson load. Subjects: {subject_summary}."
             )
 
         class_load = {day: 0 for day in SCHOOL_DAYS}
@@ -271,59 +305,64 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
             reverse=True,
         )
         for lane in ordered_lanes:
-            maximum_weekly = max(subject.weekly_lessons for subject in lane)
+            lane_capacity = max(subject.weekly_lessons for subject in lane)
             maximum_double = max(subject.double_lessons_per_week for subject in lane)
-            maximum_without_double = max(
-                (subject.weekly_lessons for subject in lane if not subject.double_lessons_per_week),
-                default=0,
-            )
-            lane_capacity = max(maximum_weekly, maximum_without_double + maximum_double)
-            double_pair = []
+            double_pairs = []
             lane_positions = []
 
-            if maximum_double:
+            for _ in range(maximum_double):
                 pair_options = []
+                used_pair_days = {day for day, _, _ in double_pairs}
                 for day in SCHOOL_DAYS:
                     day_periods = periods_by_day[day]
                     for first, second in zip(day_periods, day_periods[1:]):
-                        if first.end_time == second.start_time and first.pk not in occupied[day] and second.pk not in occupied[day]:
-                            pair_options.append((class_load[day] / max(day_capacity[day], 1), day, first, second))
+                        if (
+                            first.end_time == second.start_time
+                            and first.pk not in occupied[day]
+                            and second.pk not in occupied[day]
+                        ):
+                            pair_options.append((
+                                day in used_pair_days,
+                                class_load[day] / max(day_capacity[day], 1),
+                                day,
+                                first.start_time,
+                                first,
+                                second,
+                            ))
                 if not pair_options:
-                    raise ValueError(f"No adjacent periods are available for the double lesson in {class_group}.")
-                _, pair_day, first, second = min(pair_options, key=lambda option: (option[0], option[1], option[2].start_time))
-                double_pair = [(pair_day, first), (pair_day, second)]
-                for day, period in double_pair:
-                    occupied[day].add(period.pk)
-                    class_load[day] += 1
-                    lane_positions.append((day, period))
+                    raise ValueError(
+                        f"No adjacent periods are available for all double lessons in {class_group}."
+                    )
+                _, _, pair_day, _, first, second = min(
+                    pair_options, key=lambda option: option[:4]
+                )
+                double_pairs.append((pair_day, first, second))
+                for period in (first, second):
+                    occupied[pair_day].add(period.pk)
+                    class_load[pair_day] += 1
+                    lane_positions.append((pair_day, period))
 
-            singles_needed = lane_capacity - len(double_pair)
-            days_already_used = {day for day, _ in double_pair}
+            singles_needed = lane_capacity - len(lane_positions)
+            days_already_used = {day for day, _ in lane_positions}
             while singles_needed:
                 day_candidates = []
                 for day in SCHOOL_DAYS:
-                    if day in days_already_used:
-                        continue
                     free_periods = [
                         period for period in periods_by_day[day]
                         if period.pk not in occupied[day]
                     ]
                     if free_periods:
-                        utilization = class_load[day] / max(day_capacity[day], 1)
-                        day_candidates.append((utilization, day, free_periods))
+                        day_candidates.append((
+                            day in days_already_used,
+                            class_load[day] / max(day_capacity[day], 1),
+                            day,
+                            free_periods,
+                        ))
                 if not day_candidates:
-                    # Some lanes, such as a five-lesson elective with a double,
-                    # may need a second period on a day already holding the pair.
-                    for day in SCHOOL_DAYS:
-                        free_periods = [
-                            period for period in periods_by_day[day]
-                            if period.pk not in occupied[day]
-                        ]
-                        if free_periods:
-                            day_candidates.append((class_load[day] / max(day_capacity[day], 1), day, free_periods))
-                if not day_candidates:
-                    raise ValueError(f"There are not enough weekly periods to place all subjects for {class_group}.")
-                _, day, free_periods = min(day_candidates, key=lambda option: (option[0], option[1]))
+                    raise ValueError(
+                        f"There are not enough weekly periods to place all subjects for {class_group}."
+                    )
+                _, _, day, free_periods = min(day_candidates, key=lambda item: item[:3])
                 period = free_periods[0]
                 occupied[day].add(period.pk)
                 class_load[day] += 1
@@ -332,24 +371,22 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
                 singles_needed -= 1
 
             lane_positions.sort(key=lambda item: (SCHOOL_DAYS.index(item[0]), item[1].start_time))
+            double_positions = [
+                (day, period)
+                for day, first, second in double_pairs
+                for period in (first, second)
+            ]
             for class_subject in lane:
-                needed = class_subject.weekly_lessons
                 subject_positions = []
                 double_period_count = class_subject.double_lessons_per_week * 2
                 if double_period_count:
-                    if len(double_pair) < double_period_count or needed < double_period_count:
-                        raise ValueError(f"Invalid double-lesson requirement for {class_subject.subject} in {class_group}.")
-                    subject_positions.extend(double_pair[:double_period_count])
-                    needed -= double_period_count
+                    subject_positions.extend(double_positions[:double_period_count])
                 other_positions = [
                     position for position in lane_positions
-                    if position not in double_pair
+                    if position not in double_positions
                 ]
                 if not double_period_count:
-                    # A non-double elective (e.g. Physics) can use one of the
-                    # parallel double-lesson periods, while still meeting only
-                    # once per day. This is how the provisional science block
-                    # fits six weekly lanes into a 5-day curriculum.
+                    # Elective subjects share their provisional parallel block.
                     other_positions = lane_positions
                 selected_days = {day for day, _ in subject_positions}
                 for position in other_positions:
@@ -365,14 +402,17 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
                         if position not in subject_positions:
                             subject_positions.append(position)
                 if len(subject_positions) != class_subject.weekly_lessons:
-                    raise ValueError(f"Could not place {class_subject.weekly_lessons} weekly lessons for {class_subject.subject} in {class_group}.")
+                    raise ValueError(
+                        f"Could not place {class_subject.weekly_lessons} weekly lessons for "
+                        f"{class_subject.subject} in {class_group}."
+                    )
                 planned_slots.extend(
                     (class_subject, day, period)
                     for day, period in subject_positions
                 )
 
         for class_subject, day, period in planned_slots:
-            assignment = class_subject.teaching_assignments.filter(term=term, is_active=True).select_related("teacher").first()
+            assignment = assignments_by_class_subject.get(class_subject.pk)
             create_timetable_slot(
                 teaching_assignment=assignment,
                 class_subject=class_subject,

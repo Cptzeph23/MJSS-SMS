@@ -154,7 +154,6 @@ from .services import (
 from .timetable import (
     generate_curriculum_periods,
     generate_subject_timetable,
-    populate_curriculum_subjects,
 )
 
 
@@ -4571,7 +4570,6 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
                     Term, pk=request.POST.get("term_id"),
                     academic_year__school=school,
                 )
-                populate_curriculum_subjects(curriculum=curriculum)
                 created_count = generate_subject_timetable(
                     curriculum=curriculum, term=term, created_by=request.user,
                     request=request,
