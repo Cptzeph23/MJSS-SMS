@@ -3940,9 +3940,26 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
                         class_subject=class_subject, term=term,
                         defaults={"teacher": teacher, "is_active": True},
                     )
-                    attach_teacher_to_scheduled_lessons(
+                    result = attach_teacher_to_scheduled_lessons(
                         teaching_assignment=teaching_assignment,
                         assigned_by=request.user, request=request,
+                    )
+                if not result["total"]:
+                    messages.success(
+                        request,
+                        "Teacher assigned. Existing timetable lessons will use this assignment when they are generated.",
+                    )
+                elif result["unassigned"]:
+                    messages.warning(
+                        request,
+                        f"Teacher assigned to {result['attached']} of {result['total']} lessons. "
+                        f"{result['unassigned']} lesson(s) remain unassigned because no clash-free period was available.",
+                    )
+                else:
+                    messages.success(
+                        request,
+                        f"Teacher assigned to {result['total']} timetable lesson(s)."
+                        + (f" {result['moved']} lesson(s) moved to free periods." if result["moved"] else ""),
                     )
             elif action == "enroll_student":
                 student = get_object_or_404(Student, pk=request.POST.get("student_id"), school=school)
@@ -3976,8 +3993,13 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
                 create_assessments_for_structure(structure=structure, created_by=request.user, request=request)
             else:
                 return HttpResponseForbidden("Unsupported configuration action.")
-        except (ValueError, TypeError, IntegrityError) as exc:
-            return HttpResponseForbidden(str(exc))
+        except IntegrityError:
+            messages.error(
+                request,
+                "This configuration conflicts with an existing record. Review the selected details and try again.",
+            )
+        except (ValueError, TypeError) as exc:
+            messages.error(request, str(exc))
         return redirect("dashboard:principal_configuration")
 
 

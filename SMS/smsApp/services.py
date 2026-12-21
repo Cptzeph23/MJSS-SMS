@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import datetime
 import os
+import random
 from decimal import Decimal
 from typing import Any
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import HttpRequest
 
 from .models import (
@@ -2514,7 +2515,7 @@ def reschedule_timetable_slot(
 def attach_teacher_to_scheduled_lessons(
     *, teaching_assignment, assigned_by: User, request: HttpRequest | None = None,
 ):
-    """Attach a teacher to every already-planned subject slot after clash checks."""
+    """Attach a teacher, moving conflicting lessons to randomly chosen free slots."""
     from .models import TimetableSlot
 
     teacher = teaching_assignment.teacher
@@ -2523,41 +2524,74 @@ def attach_teacher_to_scheduled_lessons(
         term=teaching_assignment.term,
     ).select_related("period", "room"))
     list(Staff.objects.select_for_update().filter(pk=teacher.pk))
-    for slot in slots:
-        overlapping = TimetableSlot.objects.filter(
-            teacher=teacher,
-            term=slot.term,
-            day_of_week=slot.day_of_week,
-            period__start_time__lt=slot.period.end_time,
-            period__end_time__gt=slot.period.start_time,
-        ).exclude(pk=slot.pk)
-        if overlapping.exists():
-            raise ValueError(
-                f"{teacher} already has an overlapping lesson on {slot.get_day_of_week_display()} "
-                f"at {slot.period.start_time}-{slot.period.end_time}."
-            )
-        if slot.room_id and TimetableSlot.objects.filter(
-            room_id=slot.room_id,
-            term=slot.term,
-            day_of_week=slot.day_of_week,
-            period__start_time__lt=slot.period.end_time,
-            period__end_time__gt=slot.period.start_time,
-        ).exclude(pk=slot.pk).exists():
-            raise ValueError(f"{slot.room} is already booked during an overlapping lesson.")
+    slot_ids = [slot.pk for slot in slots]
+    class_subject = teaching_assignment.class_subject
+    periods = list(class_subject.class_group.curriculum.timetable_periods.filter(
+        school=class_subject.class_group.school, is_break=False,
+    ).order_by("order", "start_time"))
+    days = [choice[0] for choice in TimetableSlot.DayOfWeek.choices]
+    random.shuffle(days)
+    attached = moved = unassigned = 0
 
     for slot in slots:
-        slot.teaching_assignment = teaching_assignment
-        slot.teacher = teacher
-        slot.save(update_fields=[
-            "teaching_assignment", "teacher", "class_subject", "class_group", "term",
-        ])
+        conflict = TimetableSlot.objects.filter(
+            teacher=teacher, term=slot.term, day_of_week=slot.day_of_week,
+            period__start_time__lt=slot.period.end_time,
+            period__end_time__gt=slot.period.start_time,
+        ).exclude(pk__in=slot_ids).exists()
+        if not conflict:
+            slot.teaching_assignment = teaching_assignment
+            slot.teacher = teacher
+            slot.save(update_fields=[
+                "teaching_assignment", "teacher", "class_subject", "class_group", "term",
+            ])
+            attached += 1
+            continue
+
+        old_day, old_period, old_room = slot.day_of_week, slot.period, slot.room
+        slot.delete()
+        candidates = [
+            (day, period) for day in days for period in periods
+            if (not period.days_of_week or day in period.days_of_week)
+            and (day != old_day or period.pk != old_period.pk)
+        ]
+        random.shuffle(candidates)
+        replacement = None
+        for day, period in candidates:
+            try:
+                replacement = create_timetable_slot(
+                    teaching_assignment=teaching_assignment,
+                    class_subject=class_subject, term=teaching_assignment.term,
+                    day_of_week=day, period=period, room=old_room,
+                    created_by=assigned_by, request=request,
+                )
+                break
+            except (ValueError, IntegrityError):
+                continue
+
+        if replacement:
+            attached += 1
+            moved += 1
+        else:
+            # Keep the lesson on the class timetable for a later manual move;
+            # it remains unassigned instead of losing the lesson or aborting
+            # the whole teacher assignment.
+            TimetableSlot.objects.create(
+                class_subject=class_subject, class_group=class_subject.class_group,
+                term=teaching_assignment.term, day_of_week=old_day,
+                period=old_period, room=old_room,
+            )
+            unassigned += 1
     if slots:
         log_audit(
             actor=assigned_by, action=AuditLog.Action.UPDATE, request=request,
             target_model="TeachingAssignment", target_object_id=teaching_assignment.pk,
-            description=f"Assigned {teacher} to {len(slots)} planned timetable lesson(s).",
+            description=(
+                f"Assigned {teacher} to {attached} of {len(slots)} planned lessons; "
+                f"moved {moved} and left {unassigned} unassigned."
+            ),
         )
-    return slots
+    return {"total": len(slots), "attached": attached, "moved": moved, "unassigned": unassigned}
 
 
 
