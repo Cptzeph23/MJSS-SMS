@@ -4560,7 +4560,16 @@ class PrincipalTimetableView(AcademicAdminRequiredMixin, View):
                     Curriculum, pk=request.POST.get("curriculum_id"),
                     school=school, is_active=True,
                 )
-                generate_curriculum_periods(curriculum=curriculum)
+                if TimetableSlot.objects.filter(
+                    Q(period__curriculum=curriculum)
+                    | Q(class_group__curriculum=curriculum)
+                ).exists():
+                    messages.info(
+                        request,
+                        "The existing period layout was kept. Use Build timetable to refresh subject lesson slots.",
+                    )
+                else:
+                    generate_curriculum_periods(curriculum=curriculum)
             elif action == "populate_subject_timetable":
                 curriculum = get_object_or_404(
                     Curriculum, pk=request.POST.get("curriculum_id"),

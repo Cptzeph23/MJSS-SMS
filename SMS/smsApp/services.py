@@ -2411,7 +2411,10 @@ def create_timetable_slot(
     # requests cannot both pass the overlap checks for different periods.
     if teacher is not None:
         list(Staff.objects.select_for_update().filter(pk=teacher.pk))
-    list(Class.objects.select_for_update().filter(pk=class_group.pk))
+    # Class has a nullable `program` FK in its default ordering. Clear that
+    # ordering before locking so PostgreSQL does not add a nullable outer join
+    # to the FOR UPDATE query.
+    list(Class.objects.filter(pk=class_group.pk).order_by().select_for_update())
     if room is not None:
         list(Room.objects.select_for_update().filter(pk=room.pk))
 

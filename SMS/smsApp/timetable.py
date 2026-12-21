@@ -9,7 +9,7 @@ import re
 from django.db import transaction
 from django.db.models import Q
 
-from .models import ClassSubject, Period, Subject, TeachingAssignment, TimetableSlot
+from .models import ClassSubject, Curriculum, Period, Subject, TeachingAssignment, TimetableSlot
 
 
 SCHOOL_DAYS = ("MON", "TUE", "WED", "THU", "FRI")
@@ -200,14 +200,25 @@ def generate_subject_timetable(*, curriculum, term, created_by, request=None):
     """Build a teacherless sample timetable, placing provisional electives in parallel lanes."""
     from .services import create_timetable_slot
 
+    Curriculum.objects.filter(pk=curriculum.pk).order_by().select_for_update().get()
     _curriculum_key(curriculum)
     if term.academic_year.school_id != curriculum.school_id:
         raise ValueError("The selected term must belong to this curriculum's school.")
-    if TimetableSlot.objects.filter(term=term).filter(
+    existing_slots = TimetableSlot.objects.filter(term=term).filter(
         Q(period__curriculum=curriculum)
         | Q(class_group__curriculum=curriculum)
-    ).exists():
-        raise ValueError("This curriculum already has timetable slots for the selected term. Remove them before rebuilding the subject timetable.")
+    )
+    existing_slot_rows = list(
+        existing_slots.values_list(
+            "pk", "teacher_id", "room_id", "teaching_assignment_id"
+        )
+    )
+    if any(teacher_id or room_id or assignment_id for _, teacher_id, room_id, assignment_id in existing_slot_rows):
+        raise ValueError(
+            "This curriculum has lessons with teacher or room assignments. Remove those assignments before rebuilding its subject timetable."
+        )
+    if existing_slot_rows:
+        existing_slots.filter(pk__in=[row[0] for row in existing_slot_rows]).delete()
 
     if not curriculum.timetable_periods.exists():
         generate_curriculum_periods(curriculum=curriculum)
