@@ -3910,7 +3910,23 @@ class PrincipalConfigurationView(AcademicAdminRequiredMixin, TemplateView):
             elif action == "assign_subject":
                 class_group = get_object_or_404(Class, pk=request.POST.get("class_id"), school=school)
                 subject = get_object_or_404(Subject, pk=request.POST.get("subject_id"), school=school)
-                class_subject, _ = ClassSubject.objects.get_or_create(class_group=class_group, subject=subject)
+                weekly_lessons = int(request.POST.get("weekly_lessons") or 0)
+                double_lessons = int(request.POST.get("double_lessons_per_week") or 0)
+                if weekly_lessons < 0 or double_lessons < 0 or double_lessons * 2 > weekly_lessons:
+                    messages.error(
+                        request,
+                        "Enter valid lesson counts; each double lesson uses two of the weekly lesson periods.",
+                    )
+                    return redirect("dashboard:principal_configuration")
+                class_subject, _ = ClassSubject.objects.update_or_create(
+                    class_group=class_group,
+                    subject=subject,
+                    defaults={
+                        "weekly_lessons": weekly_lessons,
+                        "double_lessons_per_week": double_lessons,
+                        "is_compulsory": request.POST.get("is_compulsory") == "on",
+                    },
+                )
                 for structure in AssessmentStructure.objects.filter(school=school, term__academic_year__school=school, is_active=True).filter(Q(subject__isnull=True) | Q(subject=subject)).distinct():
                     create_assessments_for_structure(structure=structure, created_by=request.user, request=request)
             elif action == "assign_teacher":

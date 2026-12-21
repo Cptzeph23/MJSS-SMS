@@ -165,7 +165,13 @@
             border-radius: .85rem;
             box-shadow: 0 1px 3px rgba(28, 31, 34, .08);
             border-left: 4px solid var(--sms-school-primary, var(--sms-maroon-500));
+            min-width: 0;
         }
+        .sms-main .card h1, .sms-main .card h2, .sms-main .card h3,
+        .sms-main .card h4, .sms-main .card h5, .sms-main .card h6,
+        .sms-main .card p, .sms-main .card label { overflow-wrap: break-word; }
+        .sms-main .card .form-control, .sms-main .card .form-select { min-width: 0; max-width: 100%; }
+        .sms-main .card .btn { white-space: normal; }
         .sms-stat-card.sms-accent-amber { border-left-color: var(--sms-amber); }
         .sms-stat-card.sms-accent-danger { border-left-color: var(--sms-danger); }
 
