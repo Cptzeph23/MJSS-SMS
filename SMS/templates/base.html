@@ -320,8 +320,31 @@
   document.querySelectorAll('[data-toggle-password]').forEach(button=>button.addEventListener('click',()=>{const input=button.parentElement.querySelector('input[type="password"]')||button.parentElement.querySelector('input:not([type="hidden"])');if(!input)return;input.type=input.type==='password'?'text':'password';button.setAttribute('aria-label',input.type==='password'?'Show password':'Hide password');button.innerHTML=input.type==='password'?'<i class="bi bi-eye"></i>':'<i class="bi bi-eye-slash"></i>'; }));
   if(document.body.dataset.userRole==='DEPUTY_PRINCIPAL')document.querySelectorAll('.config-card').forEach(card=>{if(card.querySelector('input[name="action"][value="enroll_student"],input[name="action"][value="link_guardian"]'))card.remove();});
   const loading=document.getElementById('sms-navigation-loading');
-  document.addEventListener('click',event=>{const link=event.target.closest('a[href]');if(!link||!loading||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||link.target==='_blank'||link.hasAttribute('download'))return;const target=new URL(link.href,location.href);if(target.origin!==location.origin||target.href===location.href||target.hash&&target.pathname===location.pathname||/\/(pdf|download)\//i.test(target.pathname))return;loading.classList.add('is-visible');});
-  document.addEventListener('submit',event=>{if(event.target.id==='session-csrf-form'||event.target.target==='_blank')return;if(loading)loading.classList.add('is-visible');});
+  document.addEventListener('click',event=>{const link=event.target.closest('a[href]');if(!link||!loading||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||link.target==='_blank'||link.hasAttribute('download')||link.hasAttribute('data-no-loading'))return;const target=new URL(link.href,location.href);if(target.origin!==location.origin||target.href===location.href||target.hash&&target.pathname===location.pathname||/\/(pdf|download|import-template)\//i.test(target.pathname))return;loading.classList.add('is-visible');});
+  document.addEventListener('submit',event=>{
+    const form=event.target;
+    if(form.matches('[data-async-file-import]')){
+      event.preventDefault();
+      const submit=form.querySelector('button[type="submit"],button:not([type])');
+      if(submit){submit.disabled=true;submit.dataset.originalText=submit.innerHTML;submit.innerHTML='<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Importing…';}
+      if(loading)loading.classList.add('is-visible');
+      fetch(form.action,{method:(form.method||'POST').toUpperCase(),body:new FormData(form),headers:{'X-Requested-With':'XMLHttpRequest'}})
+        .then(async response=>{
+          if(!response.ok)throw new Error((await response.text()).replace(/<[^>]*>/g,' ').trim()||'The file could not be imported.');
+          const disposition=response.headers.get('Content-Disposition')||'';
+          const match=disposition.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
+          if(match){
+            const filename=decodeURIComponent(match[1]||match[2]);
+            const blob=await response.blob();const url=URL.createObjectURL(blob);const anchor=document.createElement('a');
+            anchor.href=url;anchor.download=filename;document.body.appendChild(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(url);
+          }
+          location.assign(response.url||form.action);
+        })
+        .catch(error=>{if(loading)loading.classList.remove('is-visible');if(submit){submit.disabled=false;submit.innerHTML=submit.dataset.originalText||'Import';}window.alert(error.message);});
+      return;
+    }
+    if(form.id==='session-csrf-form'||form.target==='_blank')return;if(loading)loading.classList.add('is-visible');
+  });
   const modalNode=document.getElementById('session-warning');if(!modalNode||!window.bootstrap)return;
   const modal=new bootstrap.Modal(modalNode);const stay=document.getElementById('session-stay');const countNode=document.getElementById('session-countdown');let lastActivity=Date.now(),lastKeepAlive=Date.now(),warningTimer=null,logoutTimer=null,countdownTimer=null,remaining=10;
   function clearTimers(){clearTimeout(warningTimer);clearTimeout(logoutTimer);clearInterval(countdownTimer);}
