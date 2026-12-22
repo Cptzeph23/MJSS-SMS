@@ -2841,6 +2841,9 @@ class FinanceAdminInvoicesView(FinanceRequiredMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         school = self.get_school(self.request)
         status_filter = self.request.GET.get("status", "")
+        student_query = self.request.GET.get("student_q", "").strip()
+        curriculum_id = self.request.GET.get("curriculum_id", "").strip()
+        class_id = self.request.GET.get("class_id", "").strip()
 
         invoices = Invoice.objects.filter(school=school).select_related(
             "student__user", "academic_year", "term"
@@ -2851,13 +2854,45 @@ class FinanceAdminInvoicesView(FinanceRequiredMixin, TemplateView):
         paginator = Paginator(invoices, 25)
         page_obj = paginator.get_page(self.request.GET.get("page"))
 
+        students = Student.objects.filter(school=school, is_active=True).select_related(
+            "user", "current_class", "current_class__curriculum",
+        ).only(
+            "id", "admission_number", "user__first_name", "user__last_name",
+            "user__username", "current_class__name", "current_class__curriculum__name",
+        ) if school else Student.objects.none()
+        if curriculum_id:
+            students = students.filter(current_class__curriculum_id=curriculum_id)
+        if class_id:
+            students = students.filter(current_class_id=class_id)
+        if student_query:
+            students = students.filter(
+                Q(admission_number__icontains=student_query)
+                | Q(user__first_name__icontains=student_query)
+                | Q(user__last_name__icontains=student_query)
+                | Q(user__username__icontains=student_query)
+            )
+        elif not curriculum_id and not class_id:
+            # Avoid rendering every school student into a select on initial
+            # page load. Search or choose a curriculum/class to narrow it.
+            students = students.none()
+
+        curricula = Curriculum.objects.filter(
+            school=school, is_active=True,
+        ).order_by("name") if school else Curriculum.objects.none()
+        classes = Class.objects.filter(
+            school=school, is_active=True,
+        ).select_related("curriculum").order_by("curriculum__name", "level_order", "name") if school else Class.objects.none()
+        if curriculum_id:
+            classes = classes.filter(curriculum_id=curriculum_id)
+
         context.update({
             "school": school, "invoices": page_obj, "page_obj": page_obj,
             "status_choices": Invoice.Status.choices, "status_filter": status_filter,
             "fee_structures": FeeStructure.objects.filter(school=school, is_active=True) if school else [],
-            "students": Student.objects.filter(school=school, is_active=True).select_related("user").only(
-                "id", "user__first_name", "user__last_name", "user__username", "admission_number"
-            ) if school else [],
+            "students": students.order_by("user__last_name", "user__first_name", "admission_number")[:500],
+            "curricula": curricula, "classes": classes,
+            "student_query": student_query, "curriculum_id": curriculum_id,
+            "class_id": class_id,
         })
         return context
 

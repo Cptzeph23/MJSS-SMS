@@ -10,18 +10,44 @@
 {% block content %}
 <h3 class="mb-4">Invoices</h3>
 
+<div class="card sms-stat-card p-3 mb-3">
+    <div class="text-muted small mb-2">Find a student</div>
+    <form method="get" class="row g-2 align-items-end">
+        {% if status_filter %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
+        <div class="col-md-3">
+            <label for="invoice-curriculum" class="form-label">Curriculum</label>
+            <select id="invoice-curriculum" name="curriculum_id" class="form-select" onchange="this.form.elements['class_id'].value='';this.form.submit()">
+                <option value="">All curricula</option>
+                {% for curriculum in curricula %}<option value="{{ curriculum.pk }}" {% if curriculum_id == curriculum.pk|stringformat:"s" %}selected{% endif %}>{{ curriculum.name }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label for="invoice-class" class="form-label">Class / grade</label>
+            <select id="invoice-class" name="class_id" class="form-select" onchange="this.form.submit()">
+                <option value="">All classes</option>
+                {% for class_group in classes %}<option value="{{ class_group.pk }}" {% if class_id == class_group.pk|stringformat:"s" %}selected{% endif %}>{% if class_group.curriculum %}{{ class_group.curriculum.code }} · {% endif %}{{ class_group.name }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="col-md-4">
+            <label for="invoice-student-search" class="form-label">Student name or admission number</label>
+            <input id="invoice-student-search" type="search" name="student_q" value="{{ student_query }}" class="form-control" placeholder="Name, username, or admission number">
+        </div>
+        <div class="col-md-2"><button type="submit" class="btn btn-outline-primary w-100">Find students</button></div>
+    </form>
+</div>
+
 <div class="card sms-stat-card p-3 mb-4">
     <div class="text-muted small mb-2">Generate Invoice</div>
     <form method="post" class="row g-2">
         {% csrf_token %}
-        <div class="col-md-4">
+        <div class="col-md-5">
             <select name="student_id" class="form-select" required>
-                <option value="">Student</option>
+                <option value="">Select student{% if student_query or curriculum_id or class_id %} ({{ students|length }} shown){% endif %}</option>
                 {% for s in students %}
-                    <option value="{{ s.pk }}">{{ s.admission_number }} — {{ s.user.get_full_name|default:s.user.username }}</option>
+                    <option value="{{ s.pk }}">{{ s.admission_number }} — {{ s.user.get_full_name|default:s.user.username }}{% if s.current_class %} · {{ s.current_class.name }}{% endif %}</option>
                 {% endfor %}
             </select>
-            {% if not students %}<div class="form-text text-danger">No active students are available for this school.</div>{% endif %}
+            {% if not students %}<div class="form-text">Search by student name/admission number or select a curriculum/class to load students.</div>{% endif %}
         </div>
         <div class="col-md-4">
             <select name="fee_structure_id" class="form-select" required>
@@ -32,7 +58,7 @@
             </select>
             {% if not fee_structures %}<div class="form-text text-danger">No active fee structures are available for this school.</div>{% endif %}
         </div>
-        <div class="col-md-3">
+        <div class="col-md-2">
             <input type="date" name="due_date" class="form-control" required>
         </div>
         <div class="col-md-1">
